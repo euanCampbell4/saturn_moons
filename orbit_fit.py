@@ -80,7 +80,7 @@ from scipy.stats import f as f_distribution
 # Minimum separate visits before a fit is attempted. The fit has 5 free
 # parameters and each visit gives 2 numbers (3 with dz), so 4 visits is the
 # bare mathematical minimum and leaves almost no redundancy.
-MIN_VISITS = 4
+MIN_VISITS = 6
 MIN_VISITS_WITH_DZ = 4
 
 # Images closer together than this are averaged into one visit.
@@ -96,6 +96,10 @@ MAX_PERIOD_SPAN_FACTOR = 3.0
 # than MAX_PERIOD_SPAN_FACTOR x the observing span. Iapetus takes 79 days, so
 # a term of data covers only part of one orbit; let the search reach it.
 MAX_PERIOD_DAYS = {"iapetus": 120.0}
+
+# Moons left out of the whole-system plots (2D, 3D and the animation).
+# They are still fitted, and still get their own plots and CSV rows.
+LEAVE_OUT_OF_SYSTEM_PLOTS = {"iapetus"}
 SCAN_OVERSAMPLE = 400        # fine, because well-measured data has narrow dips
 N_CANDIDATES = 6             # best periods refined with the full model
 ALIAS_DELTA_CHI2 = 9.0       # alternatives within this (in noise units) are "not ruled out"
@@ -2319,22 +2323,27 @@ def fit_and_plot_orbits(df, out_dir, initial_periods=None, parent_body=None):
                     year_dir / f"{moon}_residuals.png",
                 )
 
-        for parent in sorted(set(parent_body.get(m) for m in fits)):
+        skip = LEAVE_OUT_OF_SYSTEM_PLOTS
+        system_df = year_df.loc[~year_df["moon"].isin(skip)]
+        system_fits = {m: f for m, f in fits.items() if m not in skip}
+        system_groups = {m: g for m, g in groups.items() if m not in skip}
+
+        for parent in sorted(set(parent_body.get(m) for m in system_fits)):
             if parent:
                 plot_system_view(
-                    year_df, fits, parent, year,
+                    system_df, system_fits, parent, year,
                     year_dir / f"{parent}_system.png",
                 )
 
                 if MAKE_3D_PLOTS:
                     plot_system_3d(
-                        groups, fits, parent, year,
+                        system_groups, system_fits, parent, year,
                         year_dir / f"{parent}_system3d.png",
                     )
 
                 if MAKE_ANIMATIONS:
                     make_orbit_animation(
-                        groups, fits, parent, year,
+                        system_groups, system_fits, parent, year,
                         year_dir / f"{parent}_orbits_animation",
                     )
 
