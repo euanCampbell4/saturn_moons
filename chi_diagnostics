@@ -17,7 +17,8 @@ Tests
            removed, compared with how much it would fall by chance.
        (This is a diagnostic only: the fits are not changed.)
   4. Glare?  |residual| against distance from the planet.
-  5. Conditions?  |residual| against FWHM and pixel scale, and by night.
+  5. Conditions?  |residual| against FWHM and pixel scale.
+     Bad nights: every moon's residuals grouped by night, for each planet.
   6. Pattern between moons: chi2_red against orbit size, Triton as control.
   J. Jackknife: refit with each visit left out in turn. Gives jackknife
      errors on P, a, b/a (and e for Titan), each visit's influence, and how
@@ -33,6 +34,7 @@ Writes to results/chi2_diagnostics/:
     jackknife_summary.csv        jackknife errors beside the fit's own errors
     summary.txt                  every number from the tests, in words
     <year>_<moon>_diagnostics.png
+    night_residuals.csv          one row per planet per night (bad-night test)
     <year>_summary.png
 """
 from pathlib import Path
@@ -297,8 +299,11 @@ def scale_colours(values):
 
 
 def plot_moon(res, jk, fit, moon, year, path):
-    fig, axes = plt.subplots(2, 3, figsize=(15, 8.5))
-    (ax_h, ax_c, ax_s), (ax_f, ax_n, ax_j) = axes
+    fig = plt.figure(figsize=(15, 8.5))
+    grid = fig.add_gridspec(2, 3)
+    ax_h, ax_c, ax_s = (fig.add_subplot(grid[0, i]) for i in range(3))
+    ax_f = fig.add_subplot(grid[1, 0])
+    ax_j = fig.add_subplot(grid[1, 1:])
     norm = np.r_[res["norm_x"], res["norm_y"]]
     norm = norm[np.isfinite(norm)]
 
@@ -348,22 +353,6 @@ def plot_moon(res, jk, fit, moon, year, path):
     ax_f.set_ylabel("|residual| / error")
     ax_f.legend(fontsize=8, title="pixel scale", title_fontsize=8)
 
-    # 5b. by night
-    nights = sorted(res["night"].unique())
-    for i, night in enumerate(nights):
-        g = res[res["night"] == night]
-        ax_n.scatter(np.full(len(g), i) - 0.08, g["norm_x"], color="tab:blue", s=20,
-                     label="east" if i == 0 else None)
-        ax_n.scatter(np.full(len(g), i) + 0.08, g["norm_y"], color="tab:orange", s=20,
-                     label="north" if i == 0 else None)
-    ax_n.axhline(0, color="k", lw=0.8)
-    ax_n.set_xticks(range(len(nights)))
-    ax_n.set_xticklabels([pd.Timestamp(n).strftime("%d %b") for n in nights],
-                         rotation=90, fontsize=7)
-    ax_n.set_title("5. Residuals by night")
-    ax_n.set_ylabel("residual / error")
-    ax_n.legend(fontsize=8)
-
     # J. jackknife periods
     if jk is not None and len(jk) and "period" in jk:
         ok = jk[jk["status"] == "ok"]
@@ -392,8 +381,80 @@ def plot_moon(res, jk, fit, moon, year, path):
     plt.close(fig)
 
 
-def plot_summary(res, pairs, shift, year, path):
-    fig, (ax_a, ax_p) = plt.subplots(1, 2, figsize=(13, 5.2))
+MOON_COLOURS = {"enceladus": "#2a78d6", "tethys": "#eb6834", "dione": "#1baf7a",
+                "rhea": "#c98500", "titan": "#6250d6", "mimas": "#d55181",
+                "iapetus": "#6e6e6e", "triton": "#2a78d6"}
+
+
+def night_table(res):
+    """One row per planet per night: how far that night's points are off."""
+    rows = []
+    for (year, parent, night), g in res.groupby(["year", "parent", "night"]):
+        rows.append({
+            "year": year, "planet": parent, "night": night,
+            "n_visits": len(g),
+            "moons": " ".join(sorted(g["moon"].unique())),
+            "images": " ".join(sorted(set(" ".join(g["images"]).split()))),
+            "median_abs_residual_over_error": float(g["norm_total"].median()),
+            "rms_residual_over_error": float(np.sqrt(np.mean(
+                np.r_[g["norm_x"], g["norm_y"]] ** 2))),
+            # Mean signed residual: if the moons are all pushed the same way
+            # that night, these are far from 0 (a shared offset that night).
+            "mean_east_residual_over_error": float(g["norm_x"].mean()),
+            "mean_north_residual_over_error": float(g["norm_y"].mean()),
+            "chi2_per_visit": float(g["chi2_contribution"].mean()),
+            "fwhm_px": float(g["fwhm_px"].mean()),
+        })
+    return pd.DataFrame(rows)
+
+
+def kruskal_nights(g):
+    groups = [n["norm_total"].to_numpy() for _, n in g.groupby("night") if len(n) >= 2]
+    if len(groups) < 3:
+        return np.nan
+    return float(stats.kruskal(*groups).pvalue)
+
+
+def plot_nights(ax, res, nights_tab, parent):
+    """Every moon's |residual|/error, night by night, for one planet."""
+    g = res[res["parent"] == parent]
+    tab = nights_tab[nights_tab["planet"] == parent].sort_values("night")
+    order = list(tab["night"])
+    pos = {n: i for i, n in enumerate(order)}
+    moons = sorted(g["moon"].unique())
+    offsets = np.linspace(-0.25, 0.25, len(moons)) if len(moons) > 1 else [0.0]
+
+    for off, moon in zip(offsets, moons):
+        m = g[g["moon"] == moon]
+        ax.scatter([pos[n] + off for n in m["night"]], m["norm_total"], s=28,
+                   color=MOON_COLOURS.get(moon, "0.4"), label=moon.capitalize(), zorder=3)
+    for i, row in enumerate(tab.itertuples()):
+        ax.hlines(row.median_abs_residual_over_error, i - 0.38, i + 0.38,
+                  color="k", lw=2.2, zorder=4, label="night median" if i == 0 else None)
+    overall = float(g["norm_total"].median())
+    ax.axhline(overall, color="0.5", ls="--", lw=1, label=f"median of all nights ({overall:.2f})")
+    ax.axhline(1, color="tab:red", ls=":", lw=1, label="expected (about 1)")
+    ax.set_xticks(range(len(order)))
+    ax.set_xticklabels([f"{pd.Timestamp(n):%d %b}\n({k})" for n, k in
+                        zip(order, tab["n_visits"])], fontsize=8)
+    ax.set_ylabel("|residual| / error")
+    p = kruskal_nights(g)
+    test = (f"nights differ: Kruskal-Wallis p = {p:.2g}" if np.isfinite(p)
+            else "too few visits per night to test")
+    ax.set_title(f"{parent.capitalize()}: residuals of every moon, night by night ({test})")
+    ax.legend(fontsize=8, ncol=4, loc="upper left")
+    ax.set_xlabel("night (number of visits)")
+
+
+def plot_summary(res, pairs, shift, year, path, nights_tab):
+    planets = [p for p in ("saturn", "neptune") if p in set(res["parent"])]
+    planets += sorted(set(res["parent"]) - set(planets))
+    fig = plt.figure(figsize=(14, 5.4 + 4.4 * len(planets)))
+    grid = fig.add_gridspec(1 + len(planets), 2, height_ratios=[5.4] + [4.4] * len(planets))
+    ax_a = fig.add_subplot(grid[0, 0])
+    ax_p = fig.add_subplot(grid[0, 1])
+    for i, parent in enumerate(planets):
+        plot_nights(fig.add_subplot(grid[1 + i, :]), res, nights_tab, parent)
 
     # 6. chi2 against orbit size
     per = res.groupby("moon").agg(chi2=("chi2_red_fit", "first"), a=("a_arcsec", "first"),
@@ -443,7 +504,7 @@ def plot_summary(res, pairs, shift, year, path):
 def main():
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     df = load()
-    all_res, all_jk, jk_summary, lines = [], [], [], []
+    all_res, all_jk, jk_summary, lines, all_nights = [], [], [], [], []
 
     for year, year_df in df.groupby("year"):
         prepared, meta = fit_year(year_df)
@@ -500,7 +561,9 @@ def main():
         res_year = pd.concat(year_res, ignore_index=True)
         all_res.append(res_year)
         pairs, shift = shared_shift_test(res_year[~res_year["moon"].isin(CONTROL_MOONS)])
-        plot_summary(res_year, pairs, shift, year, OUT_DIR / f"{year}_summary.png")
+        nights_year = night_table(res_year)
+        all_nights.append(nights_year)
+        plot_summary(res_year, pairs, shift, year, OUT_DIR / f"{year}_summary.png", nights_year)
 
         # ---------------- words ----------------
         lines.append(f"{'=' * 72}\n{year}\n{'=' * 72}")
@@ -537,15 +600,26 @@ def main():
             r2, p2, _ = spearman(g["fwhm_px"], g["norm_total"])
             lines.append(f"  {moon:10s} r = {r1:+.2f} (p = {p1:6.2g})      r = {r2:+.2f} (p = {p2:6.2g})")
         sat = res_year[res_year["parent"] == "saturn"]
-        groups = [g["norm_total"].to_numpy() for _, g in sat.groupby("night") if len(g) >= 2]
-        if len(groups) >= 3:
-            h, p = stats.kruskal(*groups)
-            lines.append(f"  Differences between nights (Kruskal-Wallis, Saturn moons): p = {p:.2g}"
-                         " (small p: some nights are worse than others).")
         by_scale = sat.groupby("pixel_scale")["norm_total"].agg(["median", "count"])
         lines.append("  Median |residual|/error by pixel scale:")
         for scale, row in by_scale.iterrows():
             lines.append(f"    {scale:.2f}\"/px: {row['median']:.2f}  ({int(row['count'])} visits)")
+
+        lines.append("\nBad nights - every moon's residuals, grouped by night, per planet")
+        lines.append("  (Kruskal-Wallis: small p means some nights are worse than others.")
+        lines.append("   Mean east/north far from 0 means the moons were pushed the same way that night.)")
+        for parent, tab in nights_year.groupby("planet"):
+            p = kruskal_nights(res_year[res_year["parent"] == parent])
+            test = (f"Kruskal-Wallis p = {p:.2g}" if np.isfinite(p)
+                    else "too few visits per night for the Kruskal-Wallis test")
+            lines.append(f"  {parent.capitalize()}: {test}. Nights, worst first:")
+            for _, r in tab.sort_values("median_abs_residual_over_error", ascending=False).iterrows():
+                lines.append(
+                    f"    {pd.Timestamp(r['night']):%d %b %Y}  median |res|/err "
+                    f"{r['median_abs_residual_over_error']:5.2f}   mean east {r['mean_east_residual_over_error']:+5.2f}"
+                    f"   mean north {r['mean_north_residual_over_error']:+5.2f}   "
+                    f"{int(r['n_visits'])} visits ({r['moons']})   FWHM {r['fwhm_px']:.1f}"
+                )
 
         lines.append("\nTest 6 - chi2_red against orbit size (inner to outer)")
         per = res_year.groupby("moon").agg(chi2=("chi2_red_fit", "first"),
@@ -556,6 +630,8 @@ def main():
 
     if all_res:
         pd.concat(all_res, ignore_index=True).to_csv(OUT_DIR / "visit_residuals.csv", index=False)
+    if all_nights:
+        pd.concat(all_nights, ignore_index=True).to_csv(OUT_DIR / "night_residuals.csv", index=False)
 
     if all_jk:
         pd.concat(all_jk, ignore_index=True).to_csv(OUT_DIR / "jackknife.csv", index=False)
