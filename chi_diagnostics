@@ -1,0 +1,589 @@
+"""
+Why is chi-squared high?  Diagnostics for the orbit fits, plus jackknife errors.
+
+This program does NOT change the fits, the errors or the data. It refits each
+moon exactly as orbit_fit.py does, then looks at the residuals (measured minus
+fitted position, per visit) to find where the extra scatter comes from.
+
+Tests
+  1. Few bad points, or every point?
+       Histogram of normalised residuals (residual / error) against a unit
+       Gaussian, and each visit's share of chi-squared.
+  2. Saturn's centre?
+       Every moon in the same image shares that image's planet-centre error,
+       so their residuals should move together. Measured two ways:
+         - correlation between the residuals of pairs of moons in the same image
+         - how much chi-squared falls when the shared shift of each image is
+           removed, compared with how much it would fall by chance.
+       (This is a diagnostic only: the fits are not changed.)
+  4. Glare?  |residual| against distance from the planet.
+  5. Conditions?  |residual| against FWHM and pixel scale, and by night.
+  6. Pattern between moons: chi2_red against orbit size, Triton as control.
+  J. Jackknife: refit with each visit left out in turn. Gives jackknife
+     errors on P, a, b/a (and e for Titan), each visit's influence, and how
+     often leaving one visit out makes the period jump to an alias.
+
+Run (in the same folder as batch_fit.py, after it has run):
+    python chi2_diagnostics.py
+
+Needs: orbit_fit.py in the same folder, results/angular_separations.csv
+Writes to results/chi2_diagnostics/:
+    visit_residuals.csv          one row per visit, every column used below
+    jackknife.csv                one row per leave-one-out fit
+    jackknife_summary.csv        jackknife errors beside the fit's own errors
+    summary.txt                  every number from the tests, in words
+    <year>_<moon>_diagnostics.png
+    <year>_summary.png
+"""
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+from scipy import stats
+
+import orbit_fit as of
+
+# ----------------------------------------------------------------------
+# SETTINGS
+# ----------------------------------------------------------------------
+SEPARATIONS_FILE = Path("results/angular_separations.csv")
+RELATIVE_FILE = Path("data/relative_positions.csv")   # only to read FWHM if needed
+OUT_DIR = Path("results/chi2_diagnostics")
+
+RUN_JACKKNIFE = True
+# A leave-one-out period this far (fraction) from the full fit counts as an
+# alias jump: reported separately and left out of the jackknife error.
+ALIAS_JUMP_FRACTION = 0.02
+# Moons left out of the diagnostics altogether (e.g. too few visits).
+SKIP_MOONS = set()
+# The control: a moon with no rings or glare around its planet.
+CONTROL_MOONS = {"triton"}
+
+
+# ----------------------------------------------------------------------
+# LOADING (same preparation as orbit_fit.fit_and_plot_orbits)
+# ----------------------------------------------------------------------
+def load():
+    df = pd.read_csv(SEPARATIONS_FILE)
+    df.columns = [str(c).strip().lower() for c in df.columns]
+    df["datetime"] = pd.to_datetime(df["datetime"], errors="coerce")
+    df = df.dropna(subset=["datetime", "sky_x_arcsec", "sky_y_arcsec"])
+    df["year"] = df["datetime"].dt.year
+    df["sigma_sky_x"], df["sigma_sky_y"] = of.sky_errors(df)
+    df = of.ensure_distance_columns(df)
+
+    if "image" not in df.columns:
+        df["image"] = df["data"].astype(str).str.split("_").str[-1]
+
+    # FWHM: from the separations file if the pipeline kept it, otherwise
+    # from relative_positions.csv, matched on the Data name.
+    if "fwhm" not in df.columns and RELATIVE_FILE.exists():
+        rel = pd.read_csv(RELATIVE_FILE)
+        rel.columns = [str(c).strip().lower() for c in rel.columns]
+        if "fwhm" in rel.columns and "data" in rel.columns:
+            lookup = dict(zip(rel["data"].astype(str).str.strip().str.lower(),
+                              pd.to_numeric(rel["fwhm"], errors="coerce")))
+            df["fwhm"] = df["data"].astype(str).str.strip().str.lower().map(lookup)
+    if "fwhm" not in df.columns:
+        df["fwhm"] = np.nan
+        print("No FWHM column found: the FWHM test will be skipped.")
+
+    cd = df[["cd1_1", "cd1_2", "cd2_1", "cd2_2"]].to_numpy(dtype=float)
+    df["pixel_scale"] = np.sqrt(np.abs(cd[:, 0] * cd[:, 3] - cd[:, 1] * cd[:, 2])) * 3600.0
+
+    if "parent" not in df.columns:
+        df["parent"] = "planet"
+
+    return df
+
+
+def visit_ids(group):
+    """Same visit grouping as orbit_fit.combine_visits."""
+    gaps = group["datetime"].diff().dt.total_seconds().div(60.0).fillna(np.inf)
+    return (gaps > of.VISIT_GAP_MINUTES).cumsum()
+
+
+def call_fit_orbit(visits, moon, required_pole=None):
+    try:
+        return of.fit_orbit(visits, required_pole=required_pole, moon=moon)
+    except TypeError:            # an older orbit_fit.py without the moon argument
+        return of.fit_orbit(visits, required_pole=required_pole)
+
+
+# ----------------------------------------------------------------------
+# FITTING (same steps as orbit_fit, including the direction check)
+# ----------------------------------------------------------------------
+def fit_year(year_df):
+    prepared, meta = {}, {}
+
+    for moon, group in year_df.groupby("moon"):
+        if moon in SKIP_MOONS:
+            continue
+        group = group.sort_values("datetime").copy()
+        group["t"] = (group["datetime"] - group["datetime"].min()).dt.total_seconds() / 86400.0
+        visits = of.combine_visits(group)
+        prepared[moon] = (group, visits, call_fit_orbit(visits, moon))
+        meta[moon] = {"required_pole": None,
+                      "parent": str(group["parent"].iloc[0])}
+
+    if of.CHECK_DIRECTION:
+        parent_body = {m: meta[m]["parent"] for m in meta}
+        refs = of._direction_references(prepared, parent_body, int(year_df["year"].iloc[0]))
+        for moon, (group, visits, fit) in list(prepared.items()):
+            if fit is None:
+                continue
+            ref = refs.get(meta[moon]["parent"])
+            if of._direction_agrees(fit["pole"], fit.get("has_3d", False), ref) is False:
+                corrected = call_fit_orbit(visits, moon, required_pole=ref)
+                if corrected is not None:
+                    prepared[moon] = (group, visits, corrected)
+                    meta[moon]["required_pole"] = ref
+
+    for moon, (group, visits, fit) in prepared.items():
+        if fit is not None and moon in of.ECCENTRIC_MOONS:
+            fit["ecc"] = of.fit_eccentric(visits, fit)
+
+    return prepared, meta
+
+
+def model_xy(fit, t):
+    """Adopted model: eccentric if it was fitted, otherwise circular."""
+    ecc = fit.get("ecc")
+    if ecc is not None:
+        x, y, _ = of.ecc_xyz(ecc, t)
+        return x, y, ecc["chi2_red"], "eccentric"
+    x, y = of.model_from_fit(fit, t)
+    return x, y, fit["chi2_red"], "circular"
+
+
+def visit_table(moon, group, visits, fit, year):
+    """One row per visit: residuals and every quantity the tests use."""
+    ids = visit_ids(group)
+    t = visits["t"].to_numpy(dtype=float)
+    mx, my, chi2_red, model = model_xy(fit, t)
+    rows = []
+
+    for i, (_, v) in enumerate(group.groupby(ids)):
+        vis = visits.iloc[i]
+        factor = vis.get("distance_factor", 1.0)
+        factor = factor if np.isfinite(factor) and factor > 0 else 1.0
+        rx, ry = vis["xi"] - mx[i], vis["eta"] - my[i]
+        sx, sy = vis["sxi"], vis["seta"]
+        night = (v["datetime"].mean() - pd.Timedelta(hours=12)).date()
+        rows.append({
+            "year": year, "moon": moon, "parent": v["parent"].iloc[0],
+            "visit": i, "datetime": v["datetime"].mean(), "night": str(night),
+            "images": " ".join(sorted(set(v["image"].astype(str)))),
+            "n_images": len(v),
+            "fwhm_px": float(v["fwhm"].mean()),
+            "pixel_scale": round(float(v["pixel_scale"].mean()), 2),
+            # Back to the angle actually seen that night (the fit works at
+            # the reference distance); a planet-centre error is the same angle
+            # for every moon in the frame.
+            "res_x_arcsec": rx / factor, "res_y_arcsec": ry / factor,
+            "err_x_arcsec": sx / factor, "err_y_arcsec": sy / factor,
+            "norm_x": rx / sx, "norm_y": ry / sy,
+            "chi2_contribution": (rx / sx) ** 2 + (ry / sy) ** 2,
+            "separation_arcsec": float(np.hypot(vis["xi"], vis["eta"]) / factor),
+            "model": model, "chi2_red_fit": chi2_red,
+            "a_arcsec": fit["a"],
+        })
+
+    table = pd.DataFrame(rows)
+    table["norm_total"] = np.sqrt((table["norm_x"] ** 2 + table["norm_y"] ** 2) / 2.0)
+    return table
+
+
+# ----------------------------------------------------------------------
+# JACKKNIFE
+# ----------------------------------------------------------------------
+def jackknife(moon, visits, fit, required_pole, year):
+    rows = []
+    n = len(visits)
+    for i in range(n):
+        reduced = visits.drop(index=visits.index[i]).reset_index(drop=True)
+        f = call_fit_orbit(reduced, moon, required_pole=required_pole)
+        row = {"year": year, "moon": moon, "left_out_visit": i, "n_visits": n - 1}
+        if f is None:
+            row["status"] = "no fit"
+            rows.append(row)
+            continue
+        row.update({"period": f["period"], "a": f["a"], "k": abs(f["k"]),
+                    "chi2_red": f["chi2_red"], "period_status": f["period_status"]})
+        if moon in of.ECCENTRIC_MOONS:
+            e = of.fit_eccentric(reduced, f)
+            row["e"] = e["e"] if e is not None else np.nan
+        jump = abs(f["period"] - fit["period"]) / fit["period"] > ALIAS_JUMP_FRACTION
+        row["status"] = "alias jump" if jump else "ok"
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def jackknife_error(values):
+    values = np.asarray(values, dtype=float)
+    values = values[np.isfinite(values)]
+    n = len(values)
+    if n < 3:
+        return np.nan
+    return float(np.sqrt((n - 1) / n * np.sum((values - values.mean()) ** 2)))
+
+
+# ----------------------------------------------------------------------
+# TESTS
+# ----------------------------------------------------------------------
+def spearman(x, y):
+    ok = np.isfinite(x) & np.isfinite(y)
+    if ok.sum() < 5 or np.ptp(np.asarray(x)[ok]) == 0:
+        return np.nan, np.nan, int(ok.sum())
+    r, p = stats.spearmanr(np.asarray(x)[ok], np.asarray(y)[ok])
+    return float(r), float(p), int(ok.sum())
+
+
+def shared_shift_test(res):
+    """
+    Test 2. Visits of different moons that share an image share that image's
+    planet-centre error. Returns pairs for plotting and the numbers.
+    """
+    exploded = res.assign(image=res["images"].str.split()).explode("image")
+    pairs, before, after, expected = [], 0.0, 0.0, 0.0
+    n_frames = 0
+
+    for (year, parent, image), g in exploded.groupby(["year", "parent", "image"]):
+        g = g.drop_duplicates("moon")
+        if len(g) < 2:
+            continue
+        n_frames += 1
+        rows = g.to_dict("records")
+        for i in range(len(rows)):
+            for j in range(i + 1, len(rows)):
+                pairs.append((rows[i]["res_x_arcsec"], rows[j]["res_x_arcsec"],
+                              rows[i]["res_y_arcsec"], rows[j]["res_y_arcsec"]))
+        m = len(g)
+        for r_col, e_col in (("res_x_arcsec", "err_x_arcsec"), ("res_y_arcsec", "err_y_arcsec")):
+            r = g[r_col].to_numpy(dtype=float)
+            e = g[e_col].to_numpy(dtype=float)
+            w = 1.0 / e ** 2
+            mean = np.sum(w * r) / np.sum(w)
+            b = float(np.sum((r / e) ** 2))
+            before += b
+            after += float(np.sum(((r - mean) / e) ** 2))
+            # Removing a weighted mean from m independent points removes one
+            # of their m degrees of freedom: expect chi2 x (m - 1) / m.
+            expected += b * (m - 1) / m
+
+    pairs = np.array(pairs) if pairs else np.empty((0, 4))
+    out = {"n_frames": n_frames, "n_pairs": len(pairs),
+           "chi2_before": before, "chi2_after": after, "chi2_expected": expected}
+    for name, a, b in (("x", 0, 1), ("y", 2, 3)):
+        if len(pairs) >= 5:
+            r, p = stats.pearsonr(pairs[:, a], pairs[:, b])
+        else:
+            r, p = np.nan, np.nan
+        out[f"r_{name}"], out[f"p_{name}"] = float(r), float(p)
+    return pairs, out
+
+
+# ----------------------------------------------------------------------
+# PLOTS
+# ----------------------------------------------------------------------
+def scale_colours(values):
+    groups = sorted(v for v in set(values) if np.isfinite(v))
+    palette = ["#2a78d6", "#eb6834", "#1baf7a", "#6250d6", "#c98500",
+               "#d55181", "#4fb3bf", "#6e6e6e"]
+    return {g: palette[i % len(palette)] for i, g in enumerate(groups)}
+
+
+def plot_moon(res, jk, fit, moon, year, path):
+    fig, axes = plt.subplots(2, 3, figsize=(15, 8.5))
+    (ax_h, ax_c, ax_s), (ax_f, ax_n, ax_j) = axes
+    norm = np.r_[res["norm_x"], res["norm_y"]]
+    norm = norm[np.isfinite(norm)]
+
+    # 1. histogram of normalised residuals
+    lim = max(4.0, float(np.nanmax(np.abs(norm))) * 1.1) if len(norm) else 4.0
+    bins = np.linspace(-lim, lim, 21)
+    ax_h.hist(norm, bins=bins, color="0.6", edgecolor="white", density=True,
+              label="residual / error (east and north)")
+    xs = np.linspace(-lim, lim, 300)
+    ax_h.plot(xs, stats.norm.pdf(xs), "k-", lw=1.5, label="expected (width 1)")
+    sd = float(np.std(norm, ddof=1)) if len(norm) > 1 else np.nan
+    ax_h.plot(xs, stats.norm.pdf(xs, scale=sd), "--", color="tab:red", lw=1.2,
+              label=f"measured width {sd:.2f}")
+    frac3 = float(np.mean(np.abs(norm) > 3)) if len(norm) else np.nan
+    ax_h.set_title(f"1. Spread of residuals ({frac3:.0%} beyond 3σ)")
+    ax_h.set_xlabel("residual / error")
+    ax_h.legend(fontsize=8)
+
+    # 1b. each visit's share of chi-squared
+    share = res["chi2_contribution"] / res["chi2_contribution"].sum()
+    labels = [f"{d:%d %b}\n{im.split()[0]}" for d, im in zip(res["datetime"], res["images"])]
+    ax_c.bar(range(len(res)), share, color="0.45")
+    ax_c.set_xticks(range(len(res)))
+    ax_c.set_xticklabels(labels, rotation=90, fontsize=7)
+    ax_c.axhline(1.0 / len(res), color="tab:red", ls="--", lw=1, label="equal share")
+    top2 = float(np.sort(share)[-2:].sum()) if len(share) >= 2 else np.nan
+    ax_c.set_title(f"1. Share of χ² per visit (top two: {top2:.0%})")
+    ax_c.set_ylabel("fraction of χ²")
+    ax_c.legend(fontsize=8)
+
+    # 4. glare: |residual| vs distance from planet
+    r, p, n = spearman(res["separation_arcsec"], res["norm_total"])
+    ax_s.scatter(res["separation_arcsec"], res["norm_total"], color="0.3", s=25)
+    ax_s.set_title(f"4. Glare: Spearman r = {r:+.2f}, p = {p:.2g}")
+    ax_s.set_xlabel("distance from planet on the sky (arcsec)")
+    ax_s.set_ylabel("|residual| / error")
+
+    # 5. FWHM and pixel scale
+    colours = scale_colours(res["pixel_scale"])
+    for scale, colour in colours.items():
+        g = res[res["pixel_scale"] == scale]
+        ax_f.scatter(g["fwhm_px"], g["norm_total"], color=colour, s=25,
+                     label=f'{scale:.2f}"/px')
+    r, p, n = spearman(res["fwhm_px"], res["norm_total"])
+    ax_f.set_title(f"5. Seeing: Spearman r = {r:+.2f}, p = {p:.2g}")
+    ax_f.set_xlabel("FWHM (px)")
+    ax_f.set_ylabel("|residual| / error")
+    ax_f.legend(fontsize=8, title="pixel scale", title_fontsize=8)
+
+    # 5b. by night
+    nights = sorted(res["night"].unique())
+    for i, night in enumerate(nights):
+        g = res[res["night"] == night]
+        ax_n.scatter(np.full(len(g), i) - 0.08, g["norm_x"], color="tab:blue", s=20,
+                     label="east" if i == 0 else None)
+        ax_n.scatter(np.full(len(g), i) + 0.08, g["norm_y"], color="tab:orange", s=20,
+                     label="north" if i == 0 else None)
+    ax_n.axhline(0, color="k", lw=0.8)
+    ax_n.set_xticks(range(len(nights)))
+    ax_n.set_xticklabels([pd.Timestamp(n).strftime("%d %b") for n in nights],
+                         rotation=90, fontsize=7)
+    ax_n.set_title("5. Residuals by night")
+    ax_n.set_ylabel("residual / error")
+    ax_n.legend(fontsize=8)
+
+    # J. jackknife periods
+    if jk is not None and len(jk) and "period" in jk:
+        ok = jk[jk["status"] == "ok"]
+        jumps = jk[jk["status"] == "alias jump"]
+        ax_j.axhspan(fit["period"] - fit["period_err"], fit["period"] + fit["period_err"],
+                     color="tab:red", alpha=0.15, label="full fit ± fit error")
+        ax_j.axhline(fit["period"], color="tab:red", lw=1)
+        ax_j.plot(ok["left_out_visit"], ok["period"], "ko", ms=5, label="visit left out")
+        if len(jumps):
+            ax_j.plot(jumps["left_out_visit"], np.full(len(jumps), ok["period"].max()
+                      if len(ok) else fit["period"]), "rv", ms=8,
+                      label=f"alias jump ({len(jumps)}, off scale)")
+        sj = jackknife_error(ok["period"])
+        ax_j.set_title(f"J. Jackknife: σ_P = {sj:.4f} d (fit: {fit['period_err']:.4f} d)")
+        ax_j.set_xlabel("visit left out")
+        ax_j.set_ylabel("period (d)")
+        ax_j.legend(fontsize=8)
+    else:
+        ax_j.axis("off")
+
+    model = res["model"].iloc[0]
+    fig.suptitle(f"{moon.capitalize()} {year}: χ²_red = {res['chi2_red_fit'].iloc[0]:.2f} "
+                 f"({model} model, {len(res)} visits)", fontsize=13)
+    fig.tight_layout()
+    fig.savefig(path, dpi=130)
+    plt.close(fig)
+
+
+def plot_summary(res, pairs, shift, year, path):
+    fig, (ax_a, ax_p) = plt.subplots(1, 2, figsize=(13, 5.2))
+
+    # 6. chi2 against orbit size
+    per = res.groupby("moon").agg(chi2=("chi2_red_fit", "first"), a=("a_arcsec", "first"),
+                                  parent=("parent", "first")).reset_index()
+    for _, row in per.iterrows():
+        control = row["moon"] in CONTROL_MOONS
+        ax_a.scatter(row["a"], row["chi2"], s=70, marker="s" if control else "o",
+                     color="tab:green" if control else "0.25", zorder=3)
+        ax_a.annotate(row["moon"].capitalize() + (" (control)" if control else ""),
+                      (row["a"], row["chi2"]), textcoords="offset points", xytext=(6, 4),
+                      fontsize=9)
+    ax_a.axhline(1, color="tab:red", ls="--", lw=1, label="χ²_red = 1")
+    ax_a.set_xscale("log")
+    ax_a.set_xlabel("orbit size a (arcsec, log scale)")
+    ax_a.set_ylabel("χ²_red")
+    ax_a.set_title("6. χ²_red against orbit size")
+    ax_a.legend(fontsize=8)
+
+    # 2. shared shift between moons in the same image
+    if len(pairs):
+        lim = float(np.nanmax(np.abs(pairs))) * 1.1
+        ax_p.scatter(pairs[:, 0], pairs[:, 1], color="tab:blue", s=25,
+                     label=f"east: r = {shift['r_x']:+.2f}, p = {shift['p_x']:.2g}")
+        ax_p.scatter(pairs[:, 2], pairs[:, 3], color="tab:orange", s=25,
+                     label=f"north: r = {shift['r_y']:+.2f}, p = {shift['p_y']:.2g}")
+        ax_p.plot([-lim, lim], [-lim, lim], color="0.6", lw=0.8)
+        ax_p.set_xlim(-lim, lim)
+        ax_p.set_ylim(-lim, lim)
+        ax_p.set_aspect("equal")
+        ax_p.axhline(0, color="0.8", lw=0.8)
+        ax_p.axvline(0, color="0.8", lw=0.8)
+        ax_p.legend(fontsize=8, loc="upper left")
+    ax_p.set_xlabel("residual of one moon (arcsec)")
+    ax_p.set_ylabel("residual of another moon, same image (arcsec)")
+    ax_p.set_title(f"2. Shared planet-centre error ({shift['n_pairs']} pairs, "
+                   f"{shift['n_frames']} images)")
+
+    fig.suptitle(f"{year}: where the extra scatter comes from", fontsize=13)
+    fig.tight_layout()
+    fig.savefig(path, dpi=130)
+    plt.close(fig)
+
+
+# ----------------------------------------------------------------------
+# MAIN
+# ----------------------------------------------------------------------
+def main():
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    df = load()
+    all_res, all_jk, jk_summary, lines = [], [], [], []
+
+    for year, year_df in df.groupby("year"):
+        prepared, meta = fit_year(year_df)
+        year_res = []
+
+        for moon, (group, visits, fit) in sorted(prepared.items()):
+            if fit is None:
+                print(f"{moon} {year}: no fit (too few visits), skipped.")
+                continue
+            if not fit.get("weighted", True):
+                print(f"{moon} {year}: no usable errors, skipped.")
+                continue
+
+            res = visit_table(moon, group, visits, fit, year)
+            year_res.append(res)
+
+            jk = None
+            if RUN_JACKKNIFE:
+                print(f"Jackknife {moon} {year}: {len(visits)} refits...")
+                jk = jackknife(moon, visits, fit, meta[moon]["required_pole"], year)
+                all_jk.append(jk)
+                ok = jk[jk["status"] == "ok"] if "status" in jk else jk.iloc[0:0]
+                ecc = fit.get("ecc")
+                row = {
+                    "year": year, "moon": moon, "n_visits": len(visits),
+                    "n_ok": len(ok),
+                    "n_alias_jumps": int((jk["status"] == "alias jump").sum()),
+                    "n_failed": int((jk["status"] == "no fit").sum()),
+                    "period": fit["period"],
+                    "period_err_fit": fit["period_err"],
+                    "period_err_jackknife": jackknife_error(ok.get("period", [])),
+                    "a": fit["a"], "a_err_fit": fit["a_err"],
+                    "a_err_jackknife": jackknife_error(ok.get("a", [])),
+                    "k": abs(fit["k"]), "k_err_fit": fit["k_err"],
+                    "k_err_jackknife": jackknife_error(ok.get("k", [])),
+                }
+                if ecc is not None:
+                    row.update({"e": ecc["e"], "e_err_fit": ecc["e_err"],
+                                "e_err_jackknife": jackknife_error(ok.get("e", []))})
+                jk_summary.append(row)
+
+                # most influential visit
+                if len(ok):
+                    shift_p = (ok["period"] - fit["period"]).abs()
+                    worst = ok.loc[shift_p.idxmax()]
+                    images = res.loc[res["visit"] == worst["left_out_visit"], "images"].iloc[0]
+                    row["most_influential_visit"] = images
+                    row["its_period_shift_d"] = float(worst["period"] - fit["period"])
+
+            plot_moon(res, jk, fit, moon, year, OUT_DIR / f"{year}_{moon}_diagnostics.png")
+
+        if not year_res:
+            continue
+        res_year = pd.concat(year_res, ignore_index=True)
+        all_res.append(res_year)
+        pairs, shift = shared_shift_test(res_year[~res_year["moon"].isin(CONTROL_MOONS)])
+        plot_summary(res_year, pairs, shift, year, OUT_DIR / f"{year}_summary.png")
+
+        # ---------------- words ----------------
+        lines.append(f"{'=' * 72}\n{year}\n{'=' * 72}")
+        lines.append("\nTest 1 - few bad points or every point? (per moon)")
+        for moon, g in res_year.groupby("moon"):
+            norm = np.r_[g["norm_x"], g["norm_y"]]
+            share = np.sort(g["chi2_contribution"] / g["chi2_contribution"].sum())
+            lines.append(
+                f"  {moon:10s} chi2_red {g['chi2_red_fit'].iloc[0]:6.2f}   "
+                f"width of residual/error {np.std(norm, ddof=1):.2f} (expected 1)   "
+                f"beyond 3 sigma {np.mean(np.abs(norm) > 3):4.0%}   "
+                f"top two visits give {share[-2:].sum():4.0%} of chi2"
+            )
+
+        lines.append("\nTest 2 - shared planet-centre error (moons in the same image, "
+                     f"control moons {sorted(CONTROL_MOONS)} left out)")
+        if shift["n_pairs"]:
+            lines.append(f"  {shift['n_pairs']} pairs of moons from {shift['n_frames']} images.")
+            lines.append(f"  Correlation of residuals: east r = {shift['r_x']:+.2f} (p = {shift['p_x']:.2g}), "
+                         f"north r = {shift['r_y']:+.2f} (p = {shift['p_y']:.2g}).")
+            lines.append(f"  Removing each image's shared shift: chi2 {shift['chi2_before']:.1f} -> "
+                         f"{shift['chi2_after']:.1f}; by chance alone it would fall to "
+                         f"about {shift['chi2_expected']:.1f}.")
+            lines.append("  A positive r with small p, and chi2 falling well below the chance value,")
+            lines.append("  mean part of the scatter is the planet's centre, shared by every moon.")
+        else:
+            lines.append("  No image contains two fitted moons.")
+
+        lines.append("\nTests 4 and 5 - Spearman rank correlation of |residual|/error with:")
+        lines.append(f"  {'moon':10s} {'distance from planet':>24s} {'FWHM':>22s}")
+        for moon, g in list(res_year.groupby("moon")) + [("all Saturn", res_year[
+                (res_year["parent"] == "saturn")])]:
+            r1, p1, _ = spearman(g["separation_arcsec"], g["norm_total"])
+            r2, p2, _ = spearman(g["fwhm_px"], g["norm_total"])
+            lines.append(f"  {moon:10s} r = {r1:+.2f} (p = {p1:6.2g})      r = {r2:+.2f} (p = {p2:6.2g})")
+        sat = res_year[res_year["parent"] == "saturn"]
+        groups = [g["norm_total"].to_numpy() for _, g in sat.groupby("night") if len(g) >= 2]
+        if len(groups) >= 3:
+            h, p = stats.kruskal(*groups)
+            lines.append(f"  Differences between nights (Kruskal-Wallis, Saturn moons): p = {p:.2g}"
+                         " (small p: some nights are worse than others).")
+        by_scale = sat.groupby("pixel_scale")["norm_total"].agg(["median", "count"])
+        lines.append("  Median |residual|/error by pixel scale:")
+        for scale, row in by_scale.iterrows():
+            lines.append(f"    {scale:.2f}\"/px: {row['median']:.2f}  ({int(row['count'])} visits)")
+
+        lines.append("\nTest 6 - chi2_red against orbit size (inner to outer)")
+        per = res_year.groupby("moon").agg(chi2=("chi2_red_fit", "first"),
+                                           a=("a_arcsec", "first")).sort_values("a")
+        for moon, row in per.iterrows():
+            tag = "  (control: no rings or glare)" if moon in CONTROL_MOONS else ""
+            lines.append(f"  {moon:10s} a = {row['a']:7.1f}\"   chi2_red = {row['chi2']:.2f}{tag}")
+
+    if all_res:
+        pd.concat(all_res, ignore_index=True).to_csv(OUT_DIR / "visit_residuals.csv", index=False)
+
+    if all_jk:
+        pd.concat(all_jk, ignore_index=True).to_csv(OUT_DIR / "jackknife.csv", index=False)
+        summary = pd.DataFrame(jk_summary)
+        summary.to_csv(OUT_DIR / "jackknife_summary.csv", index=False)
+        lines.append(f"\n{'=' * 72}\nJACKKNIFE (leave one visit out)\n{'=' * 72}")
+        lines.append("Fit error = covariance x sqrt(max(chi2_red, 1)); jackknife error from the")
+        lines.append(f"spread of the leave-one-out fits (alias jumps > {ALIAS_JUMP_FRACTION:.0%} in P left out).")
+        for _, r in summary.iterrows():
+            lines.append(
+                f"  {r['moon']:10s} {r['year']}  P = {r['period']:.4f} d   "
+                f"fit +/- {r['period_err_fit']:.4f}   jackknife +/- {r['period_err_jackknife']:.4f}   "
+                f"a: fit +/- {r['a_err_fit']:.2f}\", jackknife +/- {r['a_err_jackknife']:.2f}\""
+            )
+            if pd.notna(r.get("e", np.nan)):
+                lines.append(f"  {'':10s}       e = {r['e']:.4f}   fit +/- {r['e_err_fit']:.4f}   "
+                             f"jackknife +/- {r['e_err_jackknife']:.4f}")
+            lines.append(
+                f"  {'':10s}       {int(r['n_alias_jumps'])} alias jump(s), {int(r['n_failed'])} failed "
+                f"of {int(r['n_visits'])}; most influential visit: {r.get('most_influential_visit', '-')} "
+                f"(moves P by {r.get('its_period_shift_d', np.nan):+.4f} d)"
+            )
+
+    text = "\n".join(lines)
+    (OUT_DIR / "summary.txt").write_text(text + "\n")
+    print("\n" + text)
+    print(f"\nPlots and tables in {OUT_DIR}/")
+
+
+if __name__ == "__main__":
+    main()
