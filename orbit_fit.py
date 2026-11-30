@@ -80,7 +80,7 @@ from scipy.stats import f as f_distribution
 # Minimum separate visits before a fit is attempted. The fit has 5 free
 # parameters and each visit gives 2 numbers (3 with dz), so 4 visits is the
 # bare mathematical minimum and leaves almost no redundancy.
-MIN_VISITS = 6
+MIN_VISITS = 5
 MIN_VISITS_WITH_DZ = 4
 
 # Images closer together than this are averaged into one visit.
