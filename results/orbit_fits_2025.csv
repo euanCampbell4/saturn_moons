@@ -2,5 +2,5 @@ moon,year,parent,n_images,n_visits,n_nights,status,direction_check,used_dz_in_fi
 dione,2025,saturn,2,2,2,not fitted: too few separate visits,not checked,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
 enceladus,2025,saturn,3,3,3,not fitted: too few separate visits,not checked,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
 rhea,2025,saturn,4,4,4,not fitted: too few separate visits,not checked,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
-tethys,2025,saturn,5,5,5,fitted,not checked,False,True,45.09751118019224,1.9378446161905007,289742.02474699443,12450.244105415497,4.077780921810716,0.09042141827999063,0.043561036345560036,5.187851431289775,-2.136053733924453,2.475586915885784,0.8405248537294601,0.0003591492296359307,ambiguous,0.7196166990162727,0.7526864253654799,1.8284114117694648,10.539091838517368,,,,,,,,,,,,,,,
+tethys,2025,saturn,5,5,5,not fitted: too few separate visits,not checked,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
 titan,2025,saturn,4,4,4,not fitted: too few separate visits,not checked,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,

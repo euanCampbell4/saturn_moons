@@ -80,8 +80,10 @@ from scipy.stats import f as f_distribution
 # Minimum separate visits before a fit is attempted. The fit has 5 free
 # parameters and each visit gives 2 numbers (3 with dz), so 4 visits is the
 # bare mathematical minimum and leaves almost no redundancy.
-MIN_VISITS = 5
+MIN_VISITS = 6
 MIN_VISITS_WITH_DZ = 4
+# Per-moon exceptions to MIN_VISITS (Iapetus has only 5 visits).
+MIN_VISITS_PER_MOON = {"iapetus": 5}
 
 # Images closer together than this are averaged into one visit.
 VISIT_GAP_MINUTES = 30.0
@@ -96,6 +98,16 @@ MAX_PERIOD_SPAN_FACTOR = 3.0
 # than MAX_PERIOD_SPAN_FACTOR x the observing span. Iapetus takes 79 days, so
 # a term of data covers only part of one orbit; let the search reach it.
 MAX_PERIOD_DAYS = {"iapetus": 120.0}
+
+# Moons fitted to ALL their years at once, as well as year by year. For a
+# long period (Iapetus, 79 d) one season covers less than one orbit; joining
+# seasons pins the period down. One orbit (size, period, phase) is shared;
+# each season keeps its own projected shape b/a and tilt, because Earth's
+# viewing angle on Saturn changes by several degrees from year to year.
+# Results: orbit_fits_joint.csv and orbit_plots/joint/<moon>_joint.png.
+JOINT_YEAR_MOONS = {"iapetus"}
+JOINT_PERIOD_RANGE_DAYS = {"iapetus": (40.0, 160.0)}   # periods searched (days)
+JOINT_PHASE_STEP_CYCLES = 0.02   # period-grid fineness (fraction of an orbit across the gap)
 
 # Moons left out of the whole-system plots (2D, 3D and the animation).
 # They are still fitted, and still get their own plots and CSV rows.
@@ -156,7 +168,12 @@ FALLBACK_PLANET_DISTANCE_AU = {"saturn": 9.0, "neptune": 29.0}
 # Moons that also get an eccentric (Kepler) fit, compared with the circular
 # fit. Titan is the only one whose eccentricity (0.029) is large enough to
 # matter at these measurement errors; the others would be consistent with 0.
-ECCENTRIC_MOONS = {"titan"}
+ECCENTRIC_MOONS = {"titan", "iapetus"}
+# The eccentric fit has 7 free numbers, so it normally needs 8 visits (sky
+# only). Iapetus has fewer; this lowers its minimum. The F-test still decides
+# whether the eccentric orbit is a real improvement, so with few visits expect
+# a large error on e and "not significant" unless the data really demand it.
+ECCENTRIC_MIN_VISITS = {"iapetus": 5}
 
 # Equatorial radius of each planet in km, for drawing it to scale in 3D.
 PLANET_RADIUS_KM = {"saturn": 60268.0, "neptune": 24764.0}
@@ -486,7 +503,7 @@ def fit_orbit(vis, required_pole=None, moon=None):
     n_coords = 3 if use_z else 2
     n_par = 7 if FIT_CENTRE_OFFSET else 5
 
-    needed = MIN_VISITS_WITH_DZ if use_z else MIN_VISITS
+    needed = MIN_VISITS_WITH_DZ if use_z else MIN_VISITS_PER_MOON.get(moon, MIN_VISITS)
 
     if n < needed or np.ptp(t) <= 0 or n_coords * n <= n_par:
         return None
@@ -731,7 +748,7 @@ def ecc_model(t, a, e, psi, k, period, m0, omega, sign):
     return xi, eta, z
 
 
-def fit_eccentric(vis, circ):
+def fit_eccentric(vis, circ, moon=None):
     """
     Fit a Kepler orbit (adds eccentricity e, the direction of closest
     approach and the phase) starting from the circular solution.
@@ -757,7 +774,12 @@ def fit_eccentric(vis, circ):
 
     # Seven free parameters need a reasonable number of visits; with fewer
     # the eccentricity is not constrained and would only be fitting noise.
-    if n < 6 or dof <= 1 or (not use_z and n < 8):
+    minimum = ECCENTRIC_MIN_VISITS.get(moon)
+    if minimum is not None:
+        too_few = n < minimum or dof <= 1
+    else:
+        too_few = n < 6 or dof <= 1 or (not use_z and n < 8)
+    if too_few:
         return None
 
     weighted = circ["weighted"]
@@ -2081,6 +2103,253 @@ def _direction_references(prepared, parent_body, year):
     return references
 
 
+# ============================================================
+# JOINT FIT ACROSS YEARS (long-period moons, e.g. Iapetus)
+# ============================================================
+
+def _joint_model(t, season, a, period, phase, ks, psis):
+    """
+    One orbit (a, period, phase shared) seen from a slightly different angle
+    each season: each season has its own projected shape k and tilt psi,
+    because Earth's viewpoint on Saturn changes by several degrees a year.
+    """
+    theta = 2 * np.pi * t / period + phase
+    k = ks[season]
+    psi = psis[season]
+    u = a * np.sin(theta)
+    v = a * k * np.cos(theta)
+    return u * np.cos(psi) - v * np.sin(psi), u * np.sin(psi) + v * np.cos(psi)
+
+
+def _joint_period_grid(lo, hi, span):
+    # Step small enough that the phase across the gap between seasons moves
+    # by at most JOINT_PHASE_STEP_CYCLES of an orbit from one trial to the next.
+    periods, p = [], lo
+    while p <= hi:
+        periods.append(p)
+        p += max(JOINT_PHASE_STEP_CYCLES * p * p / span, 1e-4)
+    return np.array(periods)
+
+
+def fit_joint_seasons(df, out_dir, parent_body):
+    """Fit each moon in JOINT_YEAR_MOONS to all its years at once."""
+
+    rows = []
+    plot_dir = Path(out_dir) / "orbit_plots" / "joint"
+
+    for moon in sorted(JOINT_YEAR_MOONS):
+        group = df.loc[df["moon"] == moon].sort_values("datetime").copy()
+        years = sorted(group["year"].unique())
+        if len(years) < 2:
+            print(f"Joint fit {moon}: data from only {len(years)} year(s); skipped.")
+            continue
+
+        origin = group["datetime"].min()
+        group["t"] = (group["datetime"] - origin).dt.total_seconds() / 86400.0
+        visits = combine_visits(group)
+        gaps = group["datetime"].diff().dt.total_seconds().div(60.0).fillna(np.inf)
+        vid = (gaps > VISIT_GAP_MINUTES).cumsum()
+        season_year = group.groupby(vid)["year"].first().to_numpy()
+        season_list = sorted(set(season_year))
+        season = np.array([season_list.index(y) for y in season_year])
+        n_seasons = len(season_list)
+
+        t = visits["t"].to_numpy(dtype=float)
+        t_mid = 0.5 * (t.min() + t.max())
+        tc = t - t_mid                       # phase defined at the middle: less P-phase coupling
+        xi = visits["xi"].to_numpy(dtype=float)
+        eta = visits["eta"].to_numpy(dtype=float)
+        sxi = visits["sxi"].to_numpy(dtype=float)
+        seta = visits["seta"].to_numpy(dtype=float)
+        n = len(t)
+        n_par = 3 + 2 * n_seasons
+        dof = 2 * n - n_par
+        if dof < 1 or not (np.all(np.isfinite(sxi)) and np.all(np.isfinite(seta))):
+            print(f"Joint fit {moon}: {n} visits is too few for {n_par} parameters; skipped.")
+            continue
+
+        def residuals_fixed(q, period):
+            a, phase = q[0], q[1]
+            ks, psis = q[2:2 + n_seasons], q[2 + n_seasons:]
+            mx, my = _joint_model(tc, season, a, period, phase, ks, psis)
+            return np.r_[(xi - mx) / sxi, (eta - my) / seta]
+
+        # Starting geometry for each season: the farthest point marks the
+        # direction of the major axis.
+        a0 = float(np.max(np.hypot(xi, eta)))
+        psi0 = []
+        for s in range(n_seasons):
+            ok = season == s
+            far = np.argmax(np.hypot(xi[ok], eta[ok]))
+            psi0.append(float(np.arctan2(eta[ok][far], xi[ok][far])))
+        lo, hi = JOINT_PERIOD_RANGE_DAYS.get(moon, (20.0, 300.0))
+        grid = _joint_period_grid(lo, hi, float(np.ptp(t)))
+        lower = [0.0, -np.inf] + [-1.0] * n_seasons + [-np.inf] * n_seasons
+        upper = [np.inf, np.inf] + [1.0] * n_seasons + [np.inf] * n_seasons
+
+        chi2_grid = np.full(len(grid), np.inf)
+        best_q = [None] * len(grid)
+        carry = None
+        for i, period in enumerate(grid):
+            # Follow the best solution from the previous trial period, and
+            # restart from scratch every 10 trials so no minimum is missed.
+            starts = [] if carry is None else [carry]
+            if carry is None or i % 10 == 0:
+                for phase0 in np.linspace(0, 2 * np.pi, 4, endpoint=False):
+                    for k0 in (0.2, -0.2):
+                        starts.append(np.r_[a0, phase0, [k0] * n_seasons, psi0])
+            for q0 in starts:
+                try:
+                    r = least_squares(residuals_fixed, q0, args=(period,),
+                                      bounds=(lower, upper), max_nfev=200)
+                except (ValueError, RuntimeError):
+                    continue
+                c = float(np.sum(r.fun ** 2))
+                if c < chi2_grid[i]:
+                    chi2_grid[i], best_q[i] = c, r.x
+            carry = best_q[i]
+
+        # Distinct local minima of chi2(P): each is a different whole number
+        # of orbits across the gap between the seasons.
+        minima = [i for i in range(len(grid))
+                  if np.isfinite(chi2_grid[i])
+                  and (i == 0 or chi2_grid[i] <= chi2_grid[i - 1])
+                  and (i == len(grid) - 1 or chi2_grid[i] <= chi2_grid[i + 1])]
+        minima.sort(key=lambda i: chi2_grid[i])
+
+        refined = []
+        for i in minima[:N_CANDIDATES]:
+            q = best_q[i]
+
+            def residuals_free(p):
+                return residuals_fixed(np.r_[p[0], p[2:]], p[1])
+
+            p0 = np.r_[q[0], grid[i], q[1:]]
+            lo_b = [0.0, grid[i] * 0.9, -np.inf] + [-1.0] * n_seasons + [-np.inf] * n_seasons
+            hi_b = [np.inf, grid[i] * 1.1, np.inf] + [1.0] * n_seasons + [np.inf] * n_seasons
+            try:
+                r = least_squares(residuals_free, p0, bounds=(lo_b, hi_b), max_nfev=2000)
+            except (ValueError, RuntimeError):
+                continue
+            refined.append(r)
+        if not refined:
+            print(f"Joint fit {moon}: no solution found.")
+            continue
+
+        refined.sort(key=lambda r: r.cost)
+        best = refined[0]
+        p = best.x
+        chi2 = float(np.sum(best.fun ** 2))
+        chi2_red = chi2 / dof
+        cov = np.linalg.pinv(best.jac.T @ best.jac) * max(chi2_red, 1.0)
+        err = np.sqrt(np.maximum(np.diag(cov), 0.0))
+        scale = max(chi2_red, 1.0)
+        alternatives = [(float(r.x[1]), (float(np.sum(r.fun ** 2)) - chi2) / scale)
+                        for r in refined[1:]
+                        if abs(r.x[1] - p[1]) / p[1] > 0.005]
+        close = [(P, d) for P, d in alternatives if d < ALIAS_DELTA_CHI2]
+        status = "ambiguous" if close else "unique"
+
+        a, period, phase = p[0], p[1], p[2]
+        ks, psis = p[3:3 + n_seasons], p[3 + n_seasons:]
+        ds = group["dsat_km"].to_numpy(dtype=float) if "dsat_km" in group else np.array([np.nan])
+        ds = ds[np.isfinite(ds)]
+        km_ref = float(ds.mean()) / ARCSEC_PER_RAD if len(ds) else np.nan
+
+        label = "+".join(str(y) for y in season_list)
+        alt_text = ", ".join(f"{P:.2f} d (+{d:.1f})" for P, d in sorted(alternatives, key=lambda x: x[1])[:4])
+        print(f"{moon} {label} JOINT: a = {a:.2f}\" ({a * km_ref:,.0f} km), "
+              f"P = {period:.3f} +/- {err[1]:.3f} d ({status}), chi2_red = {chi2_red:.2f}, "
+              f"{n} visits. Next-best periods (delta chi2): {alt_text or 'none'}")
+
+        row = {"moon": moon, "years": label, "n_visits": n, "period_days": period,
+               "period_err_days": err[1], "period_status": status,
+               "a_arcsec": a, "a_err_arcsec": err[0],
+               "a_km": a * km_ref, "a_err_km": err[0] * km_ref,
+               "chi2_red": chi2_red, "dof": dof,
+               "next_periods_delta_chi2": alt_text}
+        for s, year in enumerate(season_list):
+            row[f"k_{year}"] = abs(ks[s])
+            row[f"psi_deg_{year}"] = float(np.degrees(psis[s]) % 180.0)
+        rows.append(row)
+
+        _plot_joint(moon, label, tc, season, season_list, xi, eta, sxi, seta,
+                    a, period, phase, ks, psis, km_ref, grid, chi2_grid, chi2,
+                    plot_dir / f"{moon}_joint.png")
+
+    if rows:
+        path = Path(out_dir) / "orbit_fits_joint.csv"
+        pd.DataFrame(rows).to_csv(path, index=False)
+        print(f"Joint fits saved to {path}")
+
+
+def _plot_joint(moon, label, tc, season, season_list, xi, eta, sxi, seta,
+                a, period, phase, ks, psis, km_ref, grid, chi2_grid, chi2_best, path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    scale = km_ref / 1e3 if np.isfinite(km_ref) else 1.0
+    unit = "10$^3$ km" if np.isfinite(km_ref) else "arcsec"
+    colours = ["tab:blue", "tab:orange", "tab:green", "tab:purple"]
+
+    fig, axes = plt.subplots(2, 2, figsize=(13, 9))
+    ax_sky, ax_chi = axes[0]
+    ax_e, ax_n = axes[1]
+    tt = np.linspace(0, period, 600)
+    orbit_phase = ((tc / period + phase / (2 * np.pi)) % 1.0)
+    ph = np.linspace(0, 1, 600)
+    t_of_ph = (ph - phase / (2 * np.pi)) * period
+
+    for s, year in enumerate(season_list):
+        c = colours[s % len(colours)]
+        ok = season == s
+        sea = np.full(len(tt), s)
+        mx, my = _joint_model(tt, sea, a, period, phase, ks, psis)
+        ax_sky.plot(mx * scale, my * scale, "--", color=c, lw=1.2)
+        ax_sky.errorbar(xi[ok] * scale, eta[ok] * scale, xerr=sxi[ok] * scale,
+                        yerr=seta[ok] * scale, fmt="o", color=c, ms=5, capsize=2,
+                        label=f"{year} (b/a = {abs(ks[s]):.2f})")
+        fx, fy = _joint_model(t_of_ph, np.full(len(ph), s), a, period, phase, ks, psis)
+        ax_e.plot(ph, fx * scale, "-", color=c, lw=1)
+        ax_n.plot(ph, fy * scale, "-", color=c, lw=1)
+        ax_e.errorbar(orbit_phase[ok], xi[ok] * scale, yerr=sxi[ok] * scale, fmt="o",
+                      color=c, ms=5, capsize=2, label=str(year))
+        ax_n.errorbar(orbit_phase[ok], eta[ok] * scale, yerr=seta[ok] * scale, fmt="o",
+                      color=c, ms=5, capsize=2, label=str(year))
+
+    ax_sky.plot(0, 0, "o", color="gold", mec="k", ms=12)
+    ax_sky.invert_xaxis()
+    ax_sky.set_aspect("equal", adjustable="datalim")
+    ax_sky.set_xlabel(f"Distance east ({unit})   ← east")
+    ax_sky.set_ylabel(f"Distance north ({unit})")
+    ax_sky.set_title("Both seasons on the sky (each with its own viewing angle)")
+    ax_sky.legend(fontsize=8)
+
+    ok = np.isfinite(chi2_grid)
+    ax_chi.plot(grid[ok], np.maximum(chi2_grid[ok] - chi2_best, 0.0), "k-", lw=0.8)
+    ax_chi.set_ylim(bottom=0)
+    ax_chi.axhline(ALIAS_DELTA_CHI2 * 1.0, color="tab:red", ls="--", lw=1,
+                   label=f"Δχ² = {ALIAS_DELTA_CHI2:g}")
+    ax_chi.axvline(period, color="tab:blue", lw=1, label=f"best P = {period:.2f} d")
+    ax_chi.set_yscale("symlog", linthresh=10)
+    ax_chi.set_xlabel("trial period (d)")
+    ax_chi.set_ylabel("χ² − best χ²")
+    ax_chi.set_title("Period search: each dip is a different number of orbits between seasons")
+    ax_chi.legend(fontsize=8)
+
+    for ax, name in ((ax_e, "east"), (ax_n, "north")):
+        ax.set_xlabel(f"orbital phase (P = {period:.2f} d)")
+        ax.set_ylabel(f"Distance {name} ({unit})")
+        ax.set_xlim(0, 1)
+        ax.legend(fontsize=8)
+    ax_e.set_title("East offset folded on the joint period")
+    ax_n.set_title("North offset folded on the joint period")
+
+    fig.suptitle(f"{moon.capitalize()} {label}: joint fit, P = {period:.3f} d. "
+                 "Error bars at true size.", fontsize=13)
+    fig.tight_layout()
+    fig.savefig(path, dpi=130)
+    plt.close(fig)
+
+
 def fit_and_plot_orbits(df, out_dir, initial_periods=None, parent_body=None):
     """
     Fit and plot every moon, for every calendar year, independently.
@@ -2190,7 +2459,10 @@ def fit_and_plot_orbits(df, out_dir, initial_periods=None, parent_body=None):
             parent = parent_body.get(moon, "planet")
 
             if fit is not None and moon in ECCENTRIC_MOONS:
-                fit["ecc"] = fit_eccentric(visits, fit)
+                fit["ecc"] = fit_eccentric(visits, fit, moon=moon)
+                if fit["ecc"] is None:
+                    print(f"   {moon} {year}: eccentric fit skipped "
+                          f"({len(visits)} visits is too few).")
 
             fits[moon] = fit
             groups[moon] = group
@@ -2354,6 +2626,9 @@ def fit_and_plot_orbits(df, out_dir, initial_periods=None, parent_body=None):
     pd.DataFrame(all_records).reindex(columns=FIT_COLUMNS).to_csv(
         out_dir / "orbit_fits.csv", index=False
     )
+
+    if JOINT_YEAR_MOONS:
+        fit_joint_seasons(df, out_dir, parent_body)
 
     print(f"Orbit plots saved in {plot_root}")
     print(f"Orbit fit summary saved to {out_dir / 'orbit_fits.csv'}")

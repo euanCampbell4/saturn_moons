@@ -146,7 +146,10 @@ def fit_year(year_df):
 
     for moon, (group, visits, fit) in prepared.items():
         if fit is not None and moon in of.ECCENTRIC_MOONS:
-            fit["ecc"] = of.fit_eccentric(visits, fit)
+            try:
+                fit["ecc"] = of.fit_eccentric(visits, fit, moon=moon)
+            except TypeError:
+                fit["ecc"] = of.fit_eccentric(visits, fit)
 
     return prepared, meta
 
@@ -216,7 +219,10 @@ def jackknife(moon, visits, fit, required_pole, year):
         row.update({"period": f["period"], "a": f["a"], "k": abs(f["k"]),
                     "chi2_red": f["chi2_red"], "period_status": f["period_status"]})
         if moon in of.ECCENTRIC_MOONS:
-            e = of.fit_eccentric(reduced, f)
+            try:
+                e = of.fit_eccentric(reduced, f, moon=moon)
+            except TypeError:
+                e = of.fit_eccentric(reduced, f)
             row["e"] = e["e"] if e is not None else np.nan
         jump = abs(f["period"] - fit["period"]) / fit["period"] > ALIAS_JUMP_FRACTION
         row["status"] = "alias jump" if jump else "ok"
