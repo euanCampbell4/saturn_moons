@@ -82,21 +82,26 @@ Test 6 - chi2_red against orbit size (inner to outer)
 ========================================================================
 JACKKNIFE (leave one visit out)
 ========================================================================
+Run on the data after Chauvenet's criterion (same data as orbit_fits.csv).
 Fit error = covariance x sqrt(max(chi2_red, 1)); jackknife error from the
 spread of the leave-one-out fits (alias jumps > 2% in P left out).
-  dione      2026  P = 2.7360 d   fit +/- 0.0009   jackknife +/- 0.0008   a: fit +/- 0.62", jackknife +/- 0.60"
-                   0 alias jump(s), 0 failed of 16; most influential visit: img0144 (moves P by +0.0006 d)
-  enceladus  2026  P = 1.3690 d   fit +/- 0.0024   jackknife +/- 0.0018   a: fit +/- 0.95", jackknife +/- 1.38"
-                   1 alias jump(s), 0 failed of 10; most influential visit: img0144 (moves P by +0.0015 d)
+  dione      2026  P = 2.7366 d   fit +/- 0.0006   jackknife +/- 0.0003   a: fit +/- 0.39", jackknife +/- 0.29"
+                   0 alias jump(s), 0 failed of 15; most influential visit: img0120 (moves P by -0.0002 d)
+                   (jackknife after Chauvenet removed: img0144)
+  enceladus  2026  P = 1.3705 d   fit +/- 0.0015   jackknife +/- 0.0019   a: fit +/- 0.77", jackknife +/- 0.86"
+                   1 alias jump(s), 0 failed of 9; most influential visit: img0009 (moves P by -0.0015 d)
+                   (jackknife after Chauvenet removed: img0144)
   iapetus    2026  P = 78.3510 d   fit +/- 0.1727   jackknife +/- nan   a: fit +/- 3.40", jackknife +/- nan"
                    e = 0.0429   fit +/- 0.0491   jackknife +/- nan
                    0 alias jump(s), 5 failed of 5; most influential visit: nan (moves P by +nan d)
   rhea       2026  P = 4.5151 d   fit +/- 0.0012   jackknife +/- 0.0010   a: fit +/- 0.59", jackknife +/- 0.53"
                    0 alias jump(s), 0 failed of 13; most influential visit: img0120 (moves P by -0.0008 d)
-  tethys     2026  P = 1.8874 d   fit +/- 0.0006   jackknife +/- 0.0011   a: fit +/- 0.64", jackknife +/- 0.47"
-                   0 alias jump(s), 0 failed of 15; most influential visit: img0009 (moves P by -0.0009 d)
-  titan      2026  P = 15.9334 d   fit +/- 0.0310   jackknife +/- 0.0480   a: fit +/- 1.20", jackknife +/- 1.86"
-                   e = 0.0387   fit +/- 0.0081   jackknife +/- 0.0136
-                   0 alias jump(s), 0 failed of 17; most influential visit: img0009 (moves P by +0.0393 d)
+  tethys     2026  P = 1.8880 d   fit +/- 0.0004   jackknife +/- 0.0006   a: fit +/- 0.43", jackknife +/- 0.50"
+                   0 alias jump(s), 0 failed of 14; most influential visit: img0009 (moves P by -0.0004 d)
+                   (jackknife after Chauvenet removed: img0144)
+  titan      2026  P = 15.9338 d   fit +/- 0.0309   jackknife +/- 0.0478   a: fit +/- 1.25", jackknife +/- 2.14"
+                   e = 0.0414   fit +/- 0.0068   jackknife +/- 0.0125
+                   0 alias jump(s), 0 failed of 16; most influential visit: img0009 (moves P by +0.0391 d)
+                   (jackknife after Chauvenet removed: img0144)
   triton     2026  P = 5.8672 d   fit +/- 0.0105   jackknife +/- 0.0078   a: fit +/- 0.28", jackknife +/- 0.29"
                    0 alias jump(s), 0 failed of 13; most influential visit: img0292 (moves P by -0.0038 d)
