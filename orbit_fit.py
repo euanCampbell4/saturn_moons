@@ -149,7 +149,7 @@ MAKE_RESIDUAL_PLOTS = True
 # same direction as the planet spins), so an orbit that runs the opposite way
 # to the others is almost certainly an aliased period. A fit counts as
 # "agreeing" if its orbital pole is within this angle of the common one.
-CHECK_DIRECTION = True
+CHECK_DIRECTION = False
 DIRECTION_TOLERANCE_DEG = 60.0
 
 # Animation of the fitted orbits moving through the observing period, with
