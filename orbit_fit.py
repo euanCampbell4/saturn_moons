@@ -109,6 +109,19 @@ JOINT_YEAR_MOONS = {"iapetus"}
 JOINT_PERIOD_RANGE_DAYS = {"iapetus": (40.0, 160.0)}   # periods searched (days)
 JOINT_PHASE_STEP_CYCLES = 0.02   # period-grid fineness (fraction of an orbit across the gap)
 
+# Chauvenet's criterion (Taylor, An Introduction to Error Analysis): after the
+# first fit, a visit is removed if, out of N = 2 x (number of visits)
+# measurements (east and north), fewer than half a measurement that far from
+# the fit would be expected:  N x P(|z| > z_visit) < 0.5.
+# z is the residual divided by (error x sqrt(chi2_red)), so a point counts as
+# an outlier only if it is unusual even allowing for the real scatter. It is
+# applied ONCE (no repeat passes), and the moon is refitted without the
+# removed visits. Every removed visit is listed in chauvenet_removed.csv and
+# printed; chi2_red before and after is in orbit_fits.csv. The adopted model
+# is used (eccentric for ECCENTRIC_MOONS), so an eccentric orbit is not
+# mistaken for outliers.
+APPLY_CHAUVENET = True
+
 # Moons left out of the whole-system plots (2D, 3D and the animation).
 # They are still fitted, and still get their own plots and CSV rows.
 LEAVE_OUT_OF_SYSTEM_PLOTS = {"iapetus"}
@@ -149,7 +162,7 @@ MAKE_RESIDUAL_PLOTS = True
 # same direction as the planet spins), so an orbit that runs the opposite way
 # to the others is almost certainly an aliased period. A fit counts as
 # "agreeing" if its orbital pole is within this angle of the common one.
-CHECK_DIRECTION = False
+CHECK_DIRECTION = True
 DIRECTION_TOLERANCE_DEG = 60.0
 
 # Animation of the fitted orbits moving through the observing period, with
@@ -2048,6 +2061,8 @@ PARENT_BODY_LOOKUP = {}
 FIT_COLUMNS = [
     "moon", "year", "parent", "n_images", "n_visits", "n_nights", "status",
     "direction_check",
+    "chauvenet_removed_visits", "chauvenet_removed_images",
+    "chi2_red_before_chauvenet", "period_days_before_chauvenet",
     "used_dz_in_fit", "depth_sign_from_dz", "a_arcsec", "a_err_arcsec", "a_km", "a_err_km",
     "b_arcsec", "b_over_a", "b_over_a_err",
     "tilt_deg", "psi_deg", "psi_err_deg",
@@ -2350,6 +2365,106 @@ def _plot_joint(moon, label, tc, season, season_list, xi, eta, sxi, seta,
     plt.close(fig)
 
 
+CHAUVENET_LOG = []
+
+
+def _report_chauvenet(records, out_dir):
+    path = Path(out_dir) / "chauvenet_removed.csv"
+    pd.DataFrame(CHAUVENET_LOG, columns=[
+        "year", "moon", "images", "data", "datetime", "z_east", "z_north",
+        "z_limit", "n_measurements", "outcome"]).to_csv(path, index=False)
+
+    print("\n" + "=" * 72)
+    print("CHAUVENET'S CRITERION (applied once; z = residual / (error x sqrt(chi2_red)))")
+    print("=" * 72)
+    if not CHAUVENET_LOG:
+        print("No visit failed the criterion; nothing removed.")
+    for r in CHAUVENET_LOG:
+        print(f"  {r['moon']:10s} {r['year']}  {r['images']:18s} {r['datetime']:%d %b %Y %H:%M}  "
+              f"z east {r['z_east']:+5.2f}, z north {r['z_north']:+5.2f}  "
+              f"(limit {r['z_limit']:.2f} for N = {r['n_measurements']})  -> {r['outcome']}")
+    print("\n  moon        year  removed   chi2_red before -> after    P before -> after (d)")
+    for rec in records:
+        if pd.notna(rec.get("chi2_red_before_chauvenet", np.nan)):
+            after = rec.get("ecc_chi2_red", rec.get("chi2_red"))
+            after = rec.get("chi2_red") if rec["moon"] not in ECCENTRIC_MOONS or pd.isna(after) else after
+            print(f"  {rec['moon']:10s} {rec['year']}  {int(rec.get('chauvenet_removed_visits', 0)):5d}"
+                  f"      {rec['chi2_red_before_chauvenet']:7.2f} -> {after:6.2f}"
+                  f"        {rec['period_days_before_chauvenet']:.4f} -> {rec.get('period_days', np.nan):.4f}")
+    print(f"List of removed visits: {path}")
+
+
+def _visit_index(group):
+    """Visit number of each image (same grouping as combine_visits)."""
+    gaps = group["datetime"].diff().dt.total_seconds().div(60.0).fillna(np.inf)
+    return ((gaps > VISIT_GAP_MINUTES).cumsum() - 1).to_numpy()
+
+
+def apply_chauvenet(moon, year, group, visits, fit, required_pole):
+    """
+    One pass of Chauvenet's criterion. Returns (group, visits, fit, info);
+    group/visits/fit are unchanged if nothing is removed or the refit fails.
+    """
+    from scipy.special import erfc
+
+    ecc = fit_eccentric(visits, fit, moon=moon) if moon in ECCENTRIC_MOONS else None
+    t = visits["t"].to_numpy(dtype=float)
+    if ecc is not None:
+        mx, my, _ = ecc_xyz(ecc, t)
+        chi2_red = ecc["chi2_red"]
+    else:
+        mx, my = model_from_fit(fit, t)
+        chi2_red = fit["chi2_red"]
+
+    scale = np.sqrt(max(chi2_red, 1.0))
+    zx = (visits["xi"].to_numpy(dtype=float) - mx) / (visits["sxi"].to_numpy(dtype=float) * scale)
+    zy = (visits["eta"].to_numpy(dtype=float) - my) / (visits["seta"].to_numpy(dtype=float) * scale)
+    n_meas = 2 * len(visits)
+    expected_x = n_meas * erfc(np.abs(zx) / np.sqrt(2.0))
+    expected_y = n_meas * erfc(np.abs(zy) / np.sqrt(2.0))
+    bad = (expected_x < 0.5) | (expected_y < 0.5)
+
+    # The z at which N x P(|z| > z) = 0.5, for the record.
+    from scipy.special import erfcinv
+    z_limit = float(np.sqrt(2.0) * erfcinv(0.5 / n_meas))
+
+    info = {"removed": [], "chi2_red_before": chi2_red, "period_before": fit["period"],
+            "z_limit": z_limit, "applied": False}
+    if not bad.any():
+        return group, visits, fit, info
+
+    index = _visit_index(group)
+    removed_rows = []
+    for i in np.flatnonzero(bad):
+        images = group.loc[index == i]
+        removed_rows.append({
+            "year": year, "moon": moon,
+            "images": " ".join(sorted(images["image"].astype(str).unique()))
+                      if "image" in images else "",
+            "data": " ".join(images["data"].astype(str)) if "data" in images else "",
+            "datetime": images["datetime"].mean(),
+            "z_east": float(zx[i]), "z_north": float(zy[i]),
+            "z_limit": z_limit, "n_measurements": n_meas,
+        })
+
+    kept = group.loc[~np.isin(index, np.flatnonzero(bad))].copy()
+    origin = kept["datetime"].min()
+    kept["t"] = (kept["datetime"] - origin).dt.total_seconds() / 86400.0
+    new_visits = combine_visits(kept)
+    new_fit = fit_orbit(new_visits, required_pole=required_pole, moon=moon)
+
+    if new_fit is None:
+        for row in removed_rows:
+            row["outcome"] = "not removed: too few visits left to refit"
+        info["removed"] = removed_rows
+        return group, visits, fit, info
+
+    for row in removed_rows:
+        row["outcome"] = "removed"
+    info.update({"removed": removed_rows, "applied": True})
+    return kept, new_visits, new_fit, info
+
+
 def fit_and_plot_orbits(df, out_dir, initial_periods=None, parent_body=None):
     """
     Fit and plot every moon, for every calendar year, independently.
@@ -2366,6 +2481,7 @@ def fit_and_plot_orbits(df, out_dir, initial_periods=None, parent_body=None):
     """
 
     global PARENT_BODY_LOOKUP
+    CHAUVENET_LOG.clear()
     parent_body = dict(parent_body or {})
     PARENT_BODY_LOOKUP = parent_body
 
@@ -2411,6 +2527,7 @@ def fit_and_plot_orbits(df, out_dir, initial_periods=None, parent_body=None):
 
         # Second pass: all moons of one planet must orbit the same way.
         direction_notes = {moon: "not checked" for moon in prepared}
+        required_poles = {moon: None for moon in prepared}
 
         if CHECK_DIRECTION:
             references = _direction_references(prepared, parent_body, year)
@@ -2431,6 +2548,7 @@ def fit_and_plot_orbits(df, out_dir, initial_periods=None, parent_body=None):
 
                     if corrected is not None:
                         prepared[moon] = (group, visits, corrected)
+                        required_poles[moon] = reference
                         direction_notes[moon] = (
                             f"opposite direction at P = {old_period:.3f} d; "
                             "refitted with the common direction"
@@ -2453,6 +2571,18 @@ def fit_and_plot_orbits(df, out_dir, initial_periods=None, parent_body=None):
                             "marked ambiguous."
                         )
 
+        # Third pass: Chauvenet's criterion, once, then refit.
+        chauvenet = {}
+        if APPLY_CHAUVENET:
+            for moon, (group, visits, fit) in list(prepared.items()):
+                if fit is None or not fit.get("weighted", True):
+                    continue
+                group, visits, new_fit, info = apply_chauvenet(
+                    moon, year, group, visits, fit, required_poles.get(moon))
+                prepared[moon] = (group, visits, new_fit)
+                chauvenet[moon] = info
+                CHAUVENET_LOG.extend(info["removed"])
+
         for moon, (group, visits, fit) in prepared.items():
             origin = group["datetime"].min()
             n_nights = int(group["datetime"].dt.normalize().nunique())
@@ -2473,6 +2603,14 @@ def fit_and_plot_orbits(df, out_dir, initial_periods=None, parent_body=None):
                 "n_nights": n_nights,
                 "direction_check": direction_notes.get(moon, "not checked"),
             }
+
+            info = chauvenet.get(moon)
+            if info is not None:
+                done = [r for r in info["removed"] if r.get("outcome") == "removed"]
+                record["chauvenet_removed_visits"] = len(done)
+                record["chauvenet_removed_images"] = " ".join(r["images"] for r in done)
+                record["chi2_red_before_chauvenet"] = info["chi2_red_before"]
+                record["period_days_before_chauvenet"] = info["period_before"]
 
             if fit is None:
                 record["status"] = "not fitted: too few separate visits"
@@ -2596,7 +2734,11 @@ def fit_and_plot_orbits(df, out_dir, initial_periods=None, parent_body=None):
                 )
 
         skip = LEAVE_OUT_OF_SYSTEM_PLOTS
-        system_df = year_df.loc[~year_df["moon"].isin(skip)]
+        # Built from the moons' own tables, so points removed by Chauvenet's
+        # criterion are left out here too.
+        kept_groups = [g for m, g in groups.items() if m not in skip]
+        system_df = (pd.concat(kept_groups, ignore_index=True) if kept_groups
+                     else year_df.iloc[0:0])
         system_fits = {m: f for m, f in fits.items() if m not in skip}
         system_groups = {m: g for m, g in groups.items() if m not in skip}
 
@@ -2626,6 +2768,9 @@ def fit_and_plot_orbits(df, out_dir, initial_periods=None, parent_body=None):
     pd.DataFrame(all_records).reindex(columns=FIT_COLUMNS).to_csv(
         out_dir / "orbit_fits.csv", index=False
     )
+
+    if APPLY_CHAUVENET:
+        _report_chauvenet(all_records, out_dir)
 
     if JOINT_YEAR_MOONS:
         fit_joint_seasons(df, out_dir, parent_body)
