@@ -124,7 +124,7 @@ APPLY_CHAUVENET = True
 
 # Eccentric fit that also lets b/a change steadily through the season (the
 # rings closing up seen from Earth). Graph: <moon>_eccentric_variable_tilt.png
-VARIABLE_TILT_MOONS = {"titan"}
+VARIABLE_TILT_MOONS = {"titan", 'iapetus'}
 
 # Moons left out of the whole-system plots (2D, 3D and the animation).
 # They are still fitted, and still get their own plots and CSV rows.

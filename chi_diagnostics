@@ -56,6 +56,11 @@ RELATIVE_FILE = Path("data/relative_positions.csv")   # only to read FWHM if nee
 OUT_DIR = Path("results/chi2_diagnostics")
 
 RUN_JACKKNIFE = True
+# Run the jackknife on the data AFTER Chauvenet's criterion (the same data as
+# the final fits in orbit_fits.csv), so the jackknife errors belong to the fit
+# you report. Every other test here still uses all the points, so outliers
+# such as img0144 stay visible. Needs APPLY_CHAUVENET in orbit_fit.py.
+JACKKNIFE_AFTER_CHAUVENET = True
 # A leave-one-out period this far (fraction) from the full fit counts as an
 # alias jump: reported separately and left out of the jackknife error.
 ALIAS_JUMP_FRACTION = 0.02
@@ -528,23 +533,37 @@ def main():
             year_res.append(res)
 
             jk = None
+            jk_visits, jk_fit, jk_group, removed = visits, fit, group, ""
+            if RUN_JACKKNIFE and JACKKNIFE_AFTER_CHAUVENET and getattr(of, "APPLY_CHAUVENET", False):
+                g2, v2, f2, info = of.apply_chauvenet(
+                    moon, year, group, visits, fit, meta[moon]["required_pole"])
+                if info["applied"]:
+                    if moon in of.ECCENTRIC_MOONS:
+                        f2["ecc"] = of.fit_eccentric(v2, f2, moon=moon)
+                    jk_visits, jk_fit, jk_group = v2, f2, g2
+                    removed = " ".join(r["images"] for r in info["removed"]
+                                       if r.get("outcome") == "removed")
+
             if RUN_JACKKNIFE:
-                print(f"Jackknife {moon} {year}: {len(visits)} refits...")
-                jk = jackknife(moon, visits, fit, meta[moon]["required_pole"], year)
+                print(f"Jackknife {moon} {year}: {len(jk_visits)} refits"
+                      + (f" (after Chauvenet; removed {removed})" if removed else "") + "...")
+                jk = jackknife(moon, jk_visits, jk_fit, meta[moon]["required_pole"], year)
                 all_jk.append(jk)
                 ok = jk[jk["status"] == "ok"] if "status" in jk else jk.iloc[0:0]
-                ecc = fit.get("ecc")
+                fit_used = jk_fit
+                ecc = fit_used.get("ecc")
                 row = {
-                    "year": year, "moon": moon, "n_visits": len(visits),
+                    "year": year, "moon": moon, "n_visits": len(jk_visits),
+                    "chauvenet_removed": removed,
                     "n_ok": len(ok),
                     "n_alias_jumps": int((jk["status"] == "alias jump").sum()),
                     "n_failed": int((jk["status"] == "no fit").sum()),
-                    "period": fit["period"],
-                    "period_err_fit": fit["period_err"],
+                    "period": fit_used["period"],
+                    "period_err_fit": fit_used["period_err"],
                     "period_err_jackknife": jackknife_error(ok.get("period", [])),
-                    "a": fit["a"], "a_err_fit": fit["a_err"],
+                    "a": fit_used["a"], "a_err_fit": fit_used["a_err"],
                     "a_err_jackknife": jackknife_error(ok.get("a", [])),
-                    "k": abs(fit["k"]), "k_err_fit": fit["k_err"],
+                    "k": abs(fit_used["k"]), "k_err_fit": fit_used["k_err"],
                     "k_err_jackknife": jackknife_error(ok.get("k", [])),
                 }
                 if ecc is not None:
@@ -554,13 +573,15 @@ def main():
 
                 # most influential visit
                 if len(ok):
-                    shift_p = (ok["period"] - fit["period"]).abs()
+                    shift_p = (ok["period"] - fit_used["period"]).abs()
                     worst = ok.loc[shift_p.idxmax()]
-                    images = res.loc[res["visit"] == worst["left_out_visit"], "images"].iloc[0]
-                    row["most_influential_visit"] = images
-                    row["its_period_shift_d"] = float(worst["period"] - fit["period"])
+                    index = of._visit_index(jk_group)
+                    images = jk_group.loc[index == int(worst["left_out_visit"])]
+                    row["most_influential_visit"] = " ".join(
+                        sorted(images["image"].astype(str).unique()))
+                    row["its_period_shift_d"] = float(worst["period"] - fit_used["period"])
 
-            plot_moon(res, jk, fit, moon, year, OUT_DIR / f"{year}_{moon}_diagnostics.png")
+            plot_moon(res, jk, jk_fit, moon, year, OUT_DIR / f"{year}_{moon}_diagnostics.png")
 
         if not year_res:
             continue
@@ -644,6 +665,8 @@ def main():
         summary = pd.DataFrame(jk_summary)
         summary.to_csv(OUT_DIR / "jackknife_summary.csv", index=False)
         lines.append(f"\n{'=' * 72}\nJACKKNIFE (leave one visit out)\n{'=' * 72}")
+        if JACKKNIFE_AFTER_CHAUVENET:
+            lines.append("Run on the data after Chauvenet's criterion (same data as orbit_fits.csv).")
         lines.append("Fit error = covariance x sqrt(max(chi2_red, 1)); jackknife error from the")
         lines.append(f"spread of the leave-one-out fits (alias jumps > {ALIAS_JUMP_FRACTION:.0%} in P left out).")
         for _, r in summary.iterrows():
@@ -660,6 +683,8 @@ def main():
                 f"of {int(r['n_visits'])}; most influential visit: {r.get('most_influential_visit', '-')} "
                 f"(moves P by {r.get('its_period_shift_d', np.nan):+.4f} d)"
             )
+            if isinstance(r.get("chauvenet_removed"), str) and r["chauvenet_removed"]:
+                lines.append(f"  {'':10s}       (jackknife after Chauvenet removed: {r['chauvenet_removed']})")
 
     text = "\n".join(lines)
     (OUT_DIR / "summary.txt").write_text(text + "\n")
