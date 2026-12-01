@@ -7,49 +7,53 @@ SATURN
 
 Per-moon Kepler III (GM in km^3/s^2):
 moon      year        a (km)     P (d)              GM  error %  vs lit %  sigma  fit
-dione     2026       375,169    2.7357      37,313,536     3.39     -1.63   -0.5  circular
-enceladus 2026       236,150    1.3690      37,161,749     7.52     -2.03   -0.3  circular
-rhea      2026       526,804    4.5142      37,941,797     2.37     +0.03   +0.0  circular
-tethys    2026       295,819    1.8876      38,421,959     4.53     +1.29   +0.3  circular
-titan     2026     1,228,792   15.8998      38,804,740     1.31     +2.30   +1.7  eccentric (e=0.038)
+dione     2026       377,831    2.7366      38,088,071     1.93     +0.41   +0.2  circular
+enceladus 2026       244,506    1.3705      41,159,684     5.84     +8.51   +1.3  circular
+iapetus   2026     3,680,210   82.2685      38,947,671    23.64     +2.68   +0.1  eccentric (e=0.043)
+rhea      2026       526,686    4.5151      37,900,917     2.08     -0.08   -0.0  circular
+tethys    2026       297,900    1.8880      39,221,754     2.72     +3.40   +1.2  circular
+titan     2026     1,224,624   15.8986      38,416,832     1.04     +1.28   +1.2  eccentric (e=0.041)
 
-Combined (5 fits, weighted mean):
-  GM   = 38,428,643 +/- 401,153 km^3/s^2   (published 37,931,182;  +1.31%, +1.2 sigma)
-  Mass = (5.7577e+26 +/- 6.0e+24) kg   (published 5.68317e+26 kg)
-  Consistency between moons: chi2 = 1.8 for 4 dof  (Birge ratio 0.68; moons agree within errors)
+Combined (6 fits, weighted mean):
+  GM   = 38,393,428 +/- 305,210 km^3/s^2   (published 37,931,182;  +1.22%, +1.5 sigma)
+  Mass = (5.7524e+26 +/- 4.6e+24) kg   (published 5.68317e+26 kg)
+  Consistency between moons: chi2 = 2.5 for 5 dof  (Birge ratio 0.71; moons agree within errors)
 
 Kepler's third law test: a ~ P^alpha
-  alpha = 0.6719 +/- 0.0044   (Kepler: 2/3 = 0.6667; +1.2 sigma)
+  alpha = 0.6658 +/- 0.0030   (Kepler: 2/3 = 0.6667; -0.3 sigma)
 
 Mean density (from the measured mass and the published volumetric mean radius 58,232 km):
-  rho = 696 +/- 7 kg/m^3   (published 687; +1.3%)
+  rho = 695 +/- 6 kg/m^3   (published 687; +1.2%)
 
 Roche limit  d = k * R * (rho_planet / rho_satellite)^(1/3)   with R = equatorial radius
   fluid body k = 2.44, rigid body k = 1.26.  Uncertainty comes from the mass only.
 satellite                       rho   fluid (km)  rigid (km)   in R_Saturn (fluid)
-water ice (ring particles)      920      134,000      69,197   2.22  (+/- 466 km)
-enceladus                      1609      111,220      57,433   1.85  (+/- 387 km)
-tethys                          984      131,030      67,663   2.17  (+/- 456 km)
-dione                          1478      114,413      59,082   1.90  (+/- 398 km)
-rhea                           1236      121,440      62,711   2.02  (+/- 423 km)
-titan                          1881      105,578      54,520   1.75  (+/- 367 km)
+water ice (ring particles)      920      133,959      69,176   2.22  (+/- 355 km)
+enceladus                      1609      111,186      57,416   1.84  (+/- 295 km)
+tethys                          984      130,990      67,642   2.17  (+/- 347 km)
+dione                          1478      114,378      59,064   1.90  (+/- 303 km)
+rhea                           1236      121,403      62,692   2.01  (+/- 322 km)
+titan                          1881      105,545      54,503   1.75  (+/- 280 km)
+iapetus                        1088      126,676      65,414   2.10  (+/- 336 km)
 
-  For ice, fluid Roche limit 134,000 km = 2.22 R_Saturn.  Published: A ring outer edge 136,770 km, F ring 140,224 km; the F ring is +4.6% from this limit.
+  For ice, fluid Roche limit 133,959 km = 2.22 R_Saturn.  Published: A ring outer edge 136,770 km, F ring 140,224 km; the F ring is +4.7% from this limit.
 
 Measured orbit sizes in Saturn radii, against the fluid Roche limit for ice:
-  dione     2026: a =   6.23 R_Saturn   ( 2.80 x Roche limit)
-  enceladus 2026: a =   3.92 R_Saturn   ( 1.76 x Roche limit)
+  dione     2026: a =   6.27 R_Saturn   ( 2.82 x Roche limit)
+  enceladus 2026: a =   4.06 R_Saturn   ( 1.83 x Roche limit)
+  iapetus   2026: a =  61.06 R_Saturn   (27.47 x Roche limit)
   rhea      2026: a =   8.74 R_Saturn   ( 3.93 x Roche limit)
-  tethys    2026: a =   4.91 R_Saturn   ( 2.21 x Roche limit)
-  titan     2026: a =  20.39 R_Saturn   ( 9.17 x Roche limit)
+  tethys    2026: a =   4.94 R_Saturn   ( 2.22 x Roche limit)
+  titan     2026: a =  20.32 R_Saturn   ( 9.14 x Roche limit)
 
 Orbit sizes and periods against published values:
 moon      year        a (km)   published  diff %     P (d)  published  diff %
-dione     2026       375,169     377,400   -0.59    2.7357     2.7369   -0.04
-enceladus 2026       236,150     238,037   -0.79    1.3690     1.3702   -0.09
-rhea      2026       526,804     527,070   -0.05    4.5142     4.5175   -0.07
-tethys    2026       295,819     294,672   +0.39    1.8876     1.8878   -0.01
-titan     2026     1,228,792   1,221,865   +0.57   15.8998    15.9454   -0.29
+dione     2026       377,831     377,400   +0.11    2.7366     2.7369   -0.01
+enceladus 2026       244,506     238,037   +2.72    1.3705     1.3702   +0.02
+iapetus   2026     3,680,210   3,560,820   +3.35   82.2685    79.3215   +3.72
+rhea      2026       526,686     527,070   -0.07    4.5151     4.5175   -0.05
+tethys    2026       297,900     294,672   +1.10    1.8880     1.8878   +0.01
+titan     2026     1,224,624   1,221,865   +0.23   15.8986    15.9454   -0.29
 
 ======================================================================
 NEPTUNE
@@ -57,23 +61,23 @@ NEPTUNE
 
 Per-moon Kepler III (GM in km^3/s^2):
 moon      year        a (km)     P (d)              GM  error %  vs lit %  sigma  fit
-triton    2026       358,030    5.8683       7,046,655     5.49     +3.09   +0.5  circular
+triton    2026       358,630    5.8672       7,084,731     4.97     +3.65   +0.7  circular
 
 Combined (1 fits, weighted mean):
-  GM   = 7,046,655 +/- 386,821 km^3/s^2   (published 6,835,351;  +3.09%, +0.5 sigma)
-  Mass = (1.0558e+26 +/- 5.8e+24) kg   (published 1.02413e+26 kg)
+  GM   = 7,084,731 +/- 352,349 km^3/s^2   (published 6,835,351;  +3.65%, +0.7 sigma)
+  Mass = (1.0615e+26 +/- 5.3e+24) kg   (published 1.02413e+26 kg)
 
 Kepler's law exponent: need at least 3 different moons.
 
 Mean density (from the measured mass and the published volumetric mean radius 24,622 km):
-  rho = 1689 +/- 93 kg/m^3   (published 1638; +3.1%)
+  rho = 1698 +/- 84 kg/m^3   (published 1638; +3.6%)
 
 Orbit sizes and periods against published values:
 moon      year        a (km)   published  diff %     P (d)  published  diff %
-triton    2026       358,030     354,759   +0.92    5.8683     5.8769   -0.15
+triton    2026       358,630     354,759   +1.09    5.8672     5.8769   -0.16
 
 ======================================================================
 TITAN ECCENTRICITY
 ======================================================================
-  2026: e = 0.0382 +/- 0.0087   (published 0.0288; +1.1 sigma; F-test vs circular p = 7.9e-06)
+  2026: e = 0.0414 +/- 0.0068   (published 0.0288; +1.8 sigma; F-test vs circular p = 3.3e-08)
   Caution: the depth values (dz) come from an ephemeris, so this is a consistency check, not an independent measurement.

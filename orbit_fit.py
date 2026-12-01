@@ -122,6 +122,10 @@ JOINT_PHASE_STEP_CYCLES = 0.02   # period-grid fineness (fraction of an orbit ac
 # mistaken for outliers.
 APPLY_CHAUVENET = True
 
+# Eccentric fit that also lets b/a change steadily through the season (the
+# rings closing up seen from Earth). Graph: <moon>_eccentric_variable_tilt.png
+VARIABLE_TILT_MOONS = {"titan"}
+
 # Moons left out of the whole-system plots (2D, 3D and the animation).
 # They are still fitted, and still get their own plots and CSV rows.
 LEAVE_OUT_OF_SYSTEM_PLOTS = {"iapetus"}
@@ -2074,6 +2078,9 @@ FIT_COLUMNS = [
     "ecc_psi_deg", "ecc_k", "ecc_m0_rad", "ecc_omega_rad", "ecc_z_sign",
     "ecc_chi2_red", "ecc_delta_chi2",
     "ecc_p_value",
+    "vt_e", "vt_e_err", "vt_period_days", "vt_period_err_days",
+    "vt_b_over_a_mid", "vt_b_over_a_change_per_day", "vt_b_over_a_change_err_per_day",
+    "vt_chi2_red", "vt_delta_chi2", "vt_p_value",
 ]
 
 
@@ -2365,6 +2372,177 @@ def _plot_joint(moon, label, tc, season, season_list, xi, eta, sxi, seta,
     plt.close(fig)
 
 
+# ============================================================
+# ECCENTRIC ORBIT WITH A VARIABLE TILT
+# ============================================================
+# As Saturn's rings close up seen from Earth during the season, every moon's
+# projected ellipse gets thinner. The fixed-shape models cannot follow that,
+# and the effect grows with orbit size (about 4" on Titan's minor axis over
+# Oct-Nov 2026). This model lets b/a change linearly with time:
+#     k(t) = k0 + k_rate x (t - t_mid)
+# One extra parameter; an F-test against the fixed-tilt eccentric fit says
+# whether the data need it.
+
+def ecc_model_vt(t, a, e, psi, k0, k_rate, period, m0, omega, t_mid):
+    t = np.asarray(t, dtype=float)
+    mean = 2 * np.pi * t / period + m0
+    big_e = kepler_E(mean, e)
+    p = a * (np.cos(big_e) - e)
+    q = -a * np.sqrt(1 - e * e) * np.sin(big_e)
+    x1 = p * np.cos(omega) - q * np.sin(omega)
+    x2 = p * np.sin(omega) + q * np.cos(omega)
+    k = k0 + k_rate * (t - t_mid)
+    return x1 * np.cos(psi) - k * x2 * np.sin(psi), x1 * np.sin(psi) + k * x2 * np.cos(psi)
+
+
+def fit_eccentric_variable_tilt(vis, ecc):
+    t = vis["t"].to_numpy(dtype=float)
+    xi = vis["xi"].to_numpy(dtype=float)
+    eta = vis["eta"].to_numpy(dtype=float)
+    sxi = vis["sxi"].to_numpy(dtype=float)
+    seta = vis["seta"].to_numpy(dtype=float)
+    n = len(t)
+    n_par = 8
+    dof = 2 * n - n_par
+    if dof < 2 or not (np.all(np.isfinite(sxi)) and np.all(np.isfinite(seta))):
+        return None
+    t_mid = 0.5 * (t.min() + t.max())
+
+    def residuals(p):
+        mx, my = ecc_model_vt(t, *p, t_mid)
+        return np.r_[(xi - mx) / sxi, (eta - my) / seta]
+
+    # The eccentric fit's k is the average over the season, i.e. k at t_mid.
+    p0 = [ecc["a"], ecc["e"], ecc["psi"], ecc["k"], 0.0, ecc["period"], ecc["m0"], ecc["omega"]]
+    lower = [0.0, 0.0, -np.inf, -1.0, -0.05, ecc["period"] * 0.95, -np.inf, -np.inf]
+    upper = [np.inf, 0.6, np.inf, 1.0, 0.05, ecc["period"] * 1.05, np.inf, np.inf]
+    best = None
+    for rate0 in (0.0, 3e-4, -3e-4):
+        p0[4] = rate0
+        try:
+            r = least_squares(residuals, p0, bounds=(lower, upper), max_nfev=2000)
+        except (ValueError, RuntimeError):
+            continue
+        if best is None or r.cost < best.cost:
+            best = r
+    if best is None:
+        return None
+
+    p = best.x
+    chi2 = float(np.sum(best.fun ** 2))
+    chi2_red = chi2 / dof
+    cov = np.linalg.pinv(best.jac.T @ best.jac) * max(chi2_red, 1.0)
+    err = np.sqrt(np.maximum(np.diag(cov), 0.0))
+    delta = ecc["chi2"] - chi2
+    if delta > 0:
+        f_value = delta / (chi2 / dof)
+        p_value = float(f_distribution.sf(f_value, 1, dof))
+    else:
+        p_value = 1.0
+
+    # Rate at which |b/a| changes (negative = ellipse getting thinner).
+    sign_k = 1.0 if p[3] >= 0 else -1.0
+    return {
+        "a": p[0], "a_err": err[0], "e": p[1], "e_err": err[1], "psi": p[2],
+        "k0": p[3], "k0_err": err[3], "k_rate": p[4], "k_rate_err": err[4],
+        "abs_k_rate": sign_k * p[4],
+        "period": p[5], "period_err": err[5], "m0": p[6], "omega": p[7],
+        "t_mid": t_mid, "t_first": float(t.min()), "t_last": float(t.max()),
+        "chi2": chi2, "chi2_red": chi2_red, "dof": dof,
+        "delta_chi2": float(delta), "p_value": p_value,
+    }
+
+
+def vt_xy(vt, t):
+    return ecc_model_vt(t, vt["a"], vt["e"], vt["psi"], vt["k0"], vt["k_rate"],
+                        vt["period"], vt["m0"], vt["omega"], vt["t_mid"])
+
+
+def plot_variable_tilt(group, visits, fit, moon, year, parent, origin, path):
+    ecc, vt = fit["ecc"], fit["vt"]
+    km_each, km_ref = _km_scales(group, parent)
+    s = km_ref / 1e3 if km_ref is not None else 1.0
+    unit = "10$^3$ km" if km_ref is not None else "arcsec"
+
+    t = visits["t"].to_numpy(dtype=float)
+    xi = visits["xi"].to_numpy(dtype=float) * s
+    eta = visits["eta"].to_numpy(dtype=float) * s
+    sxi = visits["sxi"].to_numpy(dtype=float) * s
+    seta = visits["seta"].to_numpy(dtype=float) * s
+    dates = origin + pd.to_timedelta(t, unit="D")
+    tg = np.linspace(t.min(), t.max(), 800)
+    dg = origin + pd.to_timedelta(tg, unit="D")
+
+    fx, fy, _ = ecc_xyz(ecc, tg)
+    vx, vy = vt_xy(vt, tg)
+    fx_d, fy_d, _ = ecc_xyz(ecc, t)
+    vx_d, vy_d = vt_xy(vt, t)
+
+    fig, axes = plt.subplots(2, 2, figsize=(14, 9.5))
+    ax_sky, ax_k = axes[0]
+    ax_n, ax_r = axes[1]
+
+    # Sky: the variable-tilt orbit at the first and last date.
+    one = np.linspace(0, vt["period"], 600)
+    for tt, colour, label in ((vt["t_first"], "tab:blue", "first night"),
+                              (vt["t_last"], "tab:red", "last night")):
+        k = vt["k0"] + vt["k_rate"] * (tt - vt["t_mid"])
+        x, y = ecc_model_vt(one, vt["a"], vt["e"], vt["psi"], k, 0.0, vt["period"],
+                            vt["m0"], vt["omega"], vt["t_mid"])
+        ax_sky.plot(x * s, y * s, "--", color=colour, lw=1.2,
+                    label=f"orbit on {label} (b/a = {abs(k):.3f})")
+    ax_sky.errorbar(xi, eta, xerr=sxi, yerr=seta, fmt="o", color="k", ms=4,
+                    capsize=2, label="measured")
+    ax_sky.plot(0, 0, "o", color="gold", mec="k", ms=12)
+    ax_sky.invert_xaxis()
+    ax_sky.set_aspect("equal", adjustable="datalim")
+    ax_sky.set_xlabel(f"Distance east of {parent.capitalize()} ({unit})   ← east")
+    ax_sky.set_ylabel(f"Distance north ({unit})")
+    ax_sky.set_title("Orbit on the sky: the ellipse thins through the season")
+    ax_sky.legend(fontsize=8)
+
+    # b/a against time.
+    k_line = np.abs(vt["k0"] + vt["k_rate"] * (tg - vt["t_mid"]))
+    band = np.sqrt(vt["k0_err"] ** 2 + (vt["k_rate_err"] * (tg - vt["t_mid"])) ** 2)
+    ax_k.fill_between(dg, k_line - band, k_line + band, color="tab:red", alpha=0.2)
+    ax_k.plot(dg, k_line, "-", color="tab:red", label="variable-tilt fit")
+    ax_k.axhline(abs(ecc["k"]), color="0.4", ls="--", label=f"fixed-tilt fit ({abs(ecc['k']):.3f})")
+    span = vt["t_last"] - vt["t_first"]
+    ax_k.set_title(f"b/a changes by {vt['abs_k_rate'] * span:+.4f} ± "
+                   f"{vt['k_rate_err'] * span:.4f} over {span:.0f} days")
+    ax_k.set_ylabel("b/a (= sin of the opening angle)")
+    ax_k.legend(fontsize=8)
+
+    # North offset against time (the minor axis is close to north-south).
+    ax_n.errorbar(dates, eta, yerr=seta, fmt="o", color="k", ms=4, capsize=2, label="measured")
+    ax_n.plot(dg, fy * s, "-", color="0.5", lw=1, label="eccentric, fixed tilt")
+    ax_n.plot(dg, vy * s, "-", color="tab:red", lw=1.2, label="eccentric, variable tilt")
+    ax_n.set_ylabel(f"Distance north ({unit})")
+    ax_n.set_title("North offset against time")
+    ax_n.legend(fontsize=8)
+
+    # Residuals of both models (east and north together, in units of error).
+    r_fix = np.hypot((xi - fx_d * s) / sxi, (eta - fy_d * s) / seta)
+    r_var = np.hypot((xi - vx_d * s) / sxi, (eta - vy_d * s) / seta)
+    ax_r.plot(dates, r_fix, "o", color="0.5", label=f"fixed tilt (χ²_red {ecc['chi2_red']:.2f})")
+    ax_r.plot(dates, r_var, "o", color="tab:red", label=f"variable tilt (χ²_red {vt['chi2_red']:.2f})")
+    ax_r.set_ylabel("|residual| / error")
+    ax_r.set_title("Residuals of the two models")
+    ax_r.legend(fontsize=8)
+    for ax in (ax_k, ax_n, ax_r):
+        ax.tick_params(axis="x", labelrotation=30)
+
+    verdict = "significant" if vt["p_value"] < 0.05 else "not significant"
+    fig.suptitle(
+        f"{moon.capitalize()} {year}: eccentric orbit with variable tilt.  "
+        f"e = {vt['e']:.4f} ± {vt['e_err']:.4f} (fixed tilt: {ecc['e']:.4f}).  "
+        f"F-test p = {vt['p_value']:.2g} ({verdict}).  Error bars at true size.",
+        fontsize=12)
+    fig.tight_layout()
+    fig.savefig(path, dpi=130)
+    plt.close(fig)
+
+
 CHAUVENET_LOG = []
 
 
@@ -2593,6 +2771,22 @@ def fit_and_plot_orbits(df, out_dir, initial_periods=None, parent_body=None):
                 if fit["ecc"] is None:
                     print(f"   {moon} {year}: eccentric fit skipped "
                           f"({len(visits)} visits is too few).")
+                elif moon in VARIABLE_TILT_MOONS:
+                    fit["vt"] = fit_eccentric_variable_tilt(visits, fit["ecc"])
+                    vt = fit["vt"]
+                    if vt is not None:
+                        span = vt["t_last"] - vt["t_first"]
+                        print(
+                            f"   {moon} {year} eccentric + variable tilt: e = {vt['e']:.4f} +/- "
+                            f"{vt['e_err']:.4f}, b/a changes by {vt['abs_k_rate'] * span:+.4f} +/- "
+                            f"{vt['k_rate_err'] * span:.4f} over {span:.0f} d, chi2_red "
+                            f"{fit['ecc']['chi2_red']:.2f} -> {vt['chi2_red']:.2f}, "
+                            f"F-test p = {vt['p_value']:.3g}"
+                        )
+                        plot_variable_tilt(
+                            group, visits, fit, moon, year, parent, origin,
+                            year_dir / f"{moon}_eccentric_variable_tilt.png",
+                        )
 
             fits[moon] = fit
             groups[moon] = group
@@ -2691,6 +2885,18 @@ def fit_and_plot_orbits(df, out_dir, initial_periods=None, parent_body=None):
                         "ecc_chi2_red": ecc["chi2_red"],
                         "ecc_delta_chi2": ecc["delta_chi2"],
                         "ecc_p_value": ecc["p_value"],
+                    })
+
+                vt = fit.get("vt")
+                if vt is not None:
+                    record.update({
+                        "vt_e": vt["e"], "vt_e_err": vt["e_err"],
+                        "vt_period_days": vt["period"], "vt_period_err_days": vt["period_err"],
+                        "vt_b_over_a_mid": abs(vt["k0"]),
+                        "vt_b_over_a_change_per_day": vt["abs_k_rate"],
+                        "vt_b_over_a_change_err_per_day": vt["k_rate_err"],
+                        "vt_chi2_red": vt["chi2_red"], "vt_delta_chi2": vt["delta_chi2"],
+                        "vt_p_value": vt["p_value"],
                     })
 
                     verdict = (
