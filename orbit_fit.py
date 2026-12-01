@@ -2458,6 +2458,161 @@ def vt_xy(vt, t):
                         vt["period"], vt["m0"], vt["omega"], vt["t_mid"])
 
 
+def plot_variable_tilt_track(group, visits, fit, moon, year, parent, origin, path):
+    """
+    The moon's continuous path on the sky over the whole season, from the
+    variable-tilt fit, coloured by date. Each loop is a little thinner than
+    the one before because the orbit is seen more nearly edge-on.
+    """
+    from matplotlib.collections import LineCollection
+    import matplotlib.dates as mdates
+
+    vt = fit["vt"]
+    km_each, km_ref = _km_scales(group, parent)
+    s = km_ref / 1e3 if km_ref is not None else 1.0
+    unit = "10$^3$ km" if km_ref is not None else "arcsec"
+
+    t = visits["t"].to_numpy(dtype=float)
+    xi = visits["xi"].to_numpy(dtype=float) * s
+    eta = visits["eta"].to_numpy(dtype=float) * s
+    sxi = visits["sxi"].to_numpy(dtype=float) * s
+    seta = visits["seta"].to_numpy(dtype=float) * s
+
+    tg = np.linspace(t.min(), t.max(), 4000)
+    x, y = vt_xy(vt, tg)
+    x, y = x * s, y * s
+    when = mdates.date2num((origin + pd.to_timedelta(tg, unit="D")).to_pydatetime())
+    when_data = mdates.date2num((origin + pd.to_timedelta(t, unit="D")).to_pydatetime())
+
+    fig, ax = plt.subplots(figsize=(14, 6.5))
+    points = np.column_stack([x, y]).reshape(-1, 1, 2)
+    segments = np.concatenate([points[:-1], points[1:]], axis=1)
+    norm = plt.Normalize(when.min(), when.max())
+    line = LineCollection(segments, cmap="viridis", norm=norm, lw=1.6, zorder=2)
+    line.set_array(when[:-1])
+    ax.add_collection(line)
+
+    ax.errorbar(xi, eta, xerr=sxi, yerr=seta, fmt="none", ecolor="0.3",
+                elinewidth=0.8, capsize=2, zorder=3)
+    ax.scatter(xi, eta, c=when_data, cmap="viridis", norm=norm, s=45,
+               edgecolors="k", linewidths=0.6, zorder=4, label="measured")
+    ax.plot(0, 0, "o", color="gold", mec="k", ms=14, zorder=5)
+
+    span = vt["t_last"] - vt["t_first"]
+    k_first = abs(vt["k0"] + vt["k_rate"] * (vt["t_first"] - vt["t_mid"]))
+    k_last = abs(vt["k0"] + vt["k_rate"] * (vt["t_last"] - vt["t_mid"]))
+    ax.set_title(
+        f"{moon.capitalize()} {year}: path on the sky over {span:.0f} days "
+        f"(variable-tilt eccentric fit; b/a {k_first:.3f} → {k_last:.3f}). "
+        "Error bars at true size.", fontsize=11)
+    ax.set_xlabel(f"Distance east of {parent.capitalize()} ({unit})   ← east")
+    ax.set_ylabel(f"Distance north ({unit})")
+    ax.invert_xaxis()
+    ax.set_aspect("equal", adjustable="datalim")
+    ax.autoscale_view()
+
+    bar = fig.colorbar(line, ax=ax, pad=0.01, fraction=0.03)
+    bar.ax.yaxis.set_major_locator(mdates.AutoDateLocator())
+    bar.ax.yaxis.set_major_formatter(mdates.DateFormatter("%d %b"))
+    bar.set_label("date")
+    fig.tight_layout()
+    fig.savefig(path, dpi=140)
+    plt.close(fig)
+
+
+def animate_variable_tilt(group, visits, fit, moon, year, parent, origin, path_stem):
+    """
+    Animation of the variable-tilt fit: the moon moves along its path over
+    the season, the current orbit (at that date's b/a) is drawn dashed, and
+    each measured point appears when the date reaches it.
+    """
+    import shutil
+    from matplotlib.animation import FuncAnimation, PillowWriter, FFMpegWriter
+    from matplotlib.collections import LineCollection
+    import matplotlib.dates as mdates
+
+    vt = fit["vt"]
+    km_each, km_ref = _km_scales(group, parent)
+    s = km_ref / 1e3 if km_ref is not None else 1.0
+    unit = "10$^3$ km" if km_ref is not None else "arcsec"
+
+    t = visits["t"].to_numpy(dtype=float)
+    xi = visits["xi"].to_numpy(dtype=float) * s
+    eta = visits["eta"].to_numpy(dtype=float) * s
+
+    tg = np.linspace(t.min(), t.max(), 4000)
+    px, py = vt_xy(vt, tg)
+    px, py = px * s, py * s
+    one = np.linspace(0, vt["period"], 400)
+    cmap = plt.get_cmap("viridis")
+    norm = plt.Normalize(t.min(), t.max())
+
+    fig, ax = plt.subplots(figsize=(12, 4.6))
+    ax.plot(px, py, "-", color="0.85", lw=0.8, zorder=1)
+    trail = LineCollection([], cmap=cmap, norm=norm, lw=2.0, zorder=2)
+    ax.add_collection(trail)
+    (current_orbit,) = ax.plot([], [], "--", color="tab:red", lw=1.1, zorder=2,
+                               label="orbit at this date")
+    point_colours = cmap(norm(t))
+    shown = ax.scatter([], [], s=45, edgecolors="k", linewidths=0.6, zorder=4,
+                       label="measured (coloured by date)")
+    (moon_dot,) = ax.plot([], [], "o", color="white", mec="k", ms=10, zorder=5)
+    ax.plot(0, 0, "o", color="gold", mec="k", ms=14, zorder=3)
+    label = ax.text(0.01, 0.97, "", transform=ax.transAxes, va="top", fontsize=11,
+                    family="monospace")
+
+    pad = 0.08 * np.ptp(px)
+    ax.set_xlim(px.max() + pad, px.min() - pad)       # east on the left
+    ax.set_ylim(py.min() - 2.5 * pad, py.max() + 2.5 * pad)
+    ax.set_aspect("equal", adjustable="datalim")
+    ax.set_xlabel(f"Distance east of {parent.capitalize()} ({unit})   ← east")
+    ax.set_ylabel(f"Distance north ({unit})")
+    ax.set_title(f"{moon.capitalize()} {year}: the orbit narrows as Saturn's rings close "
+                 "(variable-tilt eccentric fit)", fontsize=11)
+    ax.legend(loc="lower right", fontsize=8)
+
+    frames = np.linspace(t.min(), t.max(), ANIMATION_FRAMES)
+
+    def draw(i):
+        now = frames[i]
+        upto = tg <= now
+        if upto.sum() >= 2:
+            pts = np.column_stack([px[upto], py[upto]]).reshape(-1, 1, 2)
+            trail.set_segments(np.concatenate([pts[:-1], pts[1:]], axis=1))
+            trail.set_array(tg[upto][:-1])
+        k_now = vt["k0"] + vt["k_rate"] * (now - vt["t_mid"])
+        ox, oy = ecc_model_vt(one, vt["a"], vt["e"], vt["psi"], k_now, 0.0,
+                              vt["period"], vt["m0"], vt["omega"], vt["t_mid"])
+        current_orbit.set_data(ox * s, oy * s)
+        mx, my = vt_xy(vt, np.array([now]))
+        moon_dot.set_data(mx * s, my * s)
+        seen = t <= now
+        shown.set_offsets(np.column_stack([xi[seen], eta[seen]]) if seen.any()
+                          else np.empty((0, 2)))
+        shown.set_facecolors(point_colours[seen])
+        date = origin + pd.to_timedelta(now, unit="D")
+        label.set_text(f"{date:%d %b %Y}   b/a = {abs(k_now):.3f}")
+        return trail, current_orbit, shown, moon_dot, label
+
+    animation = FuncAnimation(fig, draw, frames=len(frames), blit=False)
+    for fmt in ANIMATION_FORMATS:
+        target = f"{path_stem}.{fmt}"
+        try:
+            if fmt == "gif":
+                animation.save(target, writer=PillowWriter(fps=ANIMATION_FPS), dpi=90)
+            elif fmt == "mp4":
+                if shutil.which("ffmpeg") is None:
+                    print("Skipping mp4: ffmpeg is not installed (the gif was still made).")
+                    continue
+                animation.save(target, writer=FFMpegWriter(fps=ANIMATION_FPS), dpi=110)
+            else:
+                continue
+            print(f"Saved animation {target}")
+        except Exception as error:      # an animation must never stop the fit
+            print(f"Could not write {target}: {error}")
+    plt.close(fig)
+
+
 def plot_variable_tilt(group, visits, fit, moon, year, parent, origin, path):
     ecc, vt = fit["ecc"], fit["vt"]
     km_each, km_ref = _km_scales(group, parent)
@@ -2787,6 +2942,15 @@ def fit_and_plot_orbits(df, out_dir, initial_periods=None, parent_body=None):
                             group, visits, fit, moon, year, parent, origin,
                             year_dir / f"{moon}_eccentric_variable_tilt.png",
                         )
+                        plot_variable_tilt_track(
+                            group, visits, fit, moon, year, parent, origin,
+                            year_dir / f"{moon}_variable_tilt_path.png",
+                        )
+                        if MAKE_ANIMATIONS:
+                            animate_variable_tilt(
+                                group, visits, fit, moon, year, parent, origin,
+                                year_dir / f"{moon}_variable_tilt_animation",
+                            )
 
             fits[moon] = fit
             groups[moon] = group
