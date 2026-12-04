@@ -124,7 +124,7 @@ APPLY_CHAUVENET = True
 
 # Eccentric fit that also lets b/a change steadily through the season (the
 # rings closing up seen from Earth). Graph: <moon>_eccentric_variable_tilt.png
-VARIABLE_TILT_MOONS = {"titan", 'iapetus'}
+VARIABLE_TILT_MOONS = {"titan", "iapetus"}
 
 # Moons left out of the whole-system plots (2D, 3D and the animation).
 # They are still fitted, and still get their own plots and CSV rows.
@@ -2066,7 +2066,7 @@ FIT_COLUMNS = [
     "moon", "year", "parent", "n_images", "n_visits", "n_nights", "status",
     "direction_check",
     "chauvenet_removed_visits", "chauvenet_removed_images",
-    "chi2_red_before_chauvenet", "period_days_before_chauvenet",
+    "chauvenet_model", "chi2_red_before_chauvenet", "period_days_before_chauvenet",
     "used_dz_in_fit", "depth_sign_from_dz", "a_arcsec", "a_err_arcsec", "a_km", "a_err_km",
     "b_arcsec", "b_over_a", "b_over_a_err",
     "tilt_deg", "psi_deg", "psi_err_deg",
@@ -2705,7 +2705,7 @@ def _report_chauvenet(records, out_dir):
     path = Path(out_dir) / "chauvenet_removed.csv"
     pd.DataFrame(CHAUVENET_LOG, columns=[
         "year", "moon", "images", "data", "datetime", "z_east", "z_north",
-        "z_limit", "n_measurements", "outcome"]).to_csv(path, index=False)
+        "z_limit", "n_measurements", "model", "outcome"]).to_csv(path, index=False)
 
     print("\n" + "=" * 72)
     print("CHAUVENET'S CRITERION (applied once; z = residual / (error x sqrt(chi2_red)))")
@@ -2715,13 +2715,22 @@ def _report_chauvenet(records, out_dir):
     for r in CHAUVENET_LOG:
         print(f"  {r['moon']:10s} {r['year']}  {r['images']:18s} {r['datetime']:%d %b %Y %H:%M}  "
               f"z east {r['z_east']:+5.2f}, z north {r['z_north']:+5.2f}  "
-              f"(limit {r['z_limit']:.2f} for N = {r['n_measurements']})  -> {r['outcome']}")
-    print("\n  moon        year  removed   chi2_red before -> after    P before -> after (d)")
+              f"(limit {r['z_limit']:.2f} for N = {r['n_measurements']}, {r['model']} model)"
+              f"  -> {r['outcome']}")
+    print("\n  moon        year  model                       removed   chi2_red before -> after"
+          "    P before -> after (d)")
     for rec in records:
         if pd.notna(rec.get("chi2_red_before_chauvenet", np.nan)):
-            after = rec.get("ecc_chi2_red", rec.get("chi2_red"))
-            after = rec.get("chi2_red") if rec["moon"] not in ECCENTRIC_MOONS or pd.isna(after) else after
-            print(f"  {rec['moon']:10s} {rec['year']}  {int(rec.get('chauvenet_removed_visits', 0)):5d}"
+            # Compare like with like: the same model before and after.
+            model = rec.get("chauvenet_model", "circular")
+            if model == "eccentric + variable tilt" and pd.notna(rec.get("vt_chi2_red", np.nan)):
+                after = rec["vt_chi2_red"]
+            elif model == "eccentric" and pd.notna(rec.get("ecc_chi2_red", np.nan)):
+                after = rec["ecc_chi2_red"]
+            else:
+                after = rec.get("chi2_red")
+            print(f"  {rec['moon']:10s} {rec['year']}  {model:26s}  "
+                  f"{int(rec.get('chauvenet_removed_visits', 0)):5d}"
                   f"      {rec['chi2_red_before_chauvenet']:7.2f} -> {after:6.2f}"
                   f"        {rec['period_days_before_chauvenet']:.4f} -> {rec.get('period_days', np.nan):.4f}")
     print(f"List of removed visits: {path}")
@@ -2740,14 +2749,26 @@ def apply_chauvenet(moon, year, group, visits, fit, required_pole):
     """
     from scipy.special import erfc
 
+    # Test against the most complete model the moon gets: eccentric with a
+    # variable tilt (VARIABLE_TILT_MOONS), else eccentric (ECCENTRIC_MOONS),
+    # else circular. So neither the eccentricity nor the closing of the
+    # ring plane is mistaken for outliers.
     ecc = fit_eccentric(visits, fit, moon=moon) if moon in ECCENTRIC_MOONS else None
+    vt = (fit_eccentric_variable_tilt(visits, ecc)
+          if ecc is not None and moon in VARIABLE_TILT_MOONS else None)
     t = visits["t"].to_numpy(dtype=float)
-    if ecc is not None:
+    if vt is not None:
+        mx, my = vt_xy(vt, t)
+        chi2_red = vt["chi2_red"]
+        model_name = "eccentric + variable tilt"
+    elif ecc is not None:
         mx, my, _ = ecc_xyz(ecc, t)
         chi2_red = ecc["chi2_red"]
+        model_name = "eccentric"
     else:
         mx, my = model_from_fit(fit, t)
         chi2_red = fit["chi2_red"]
+        model_name = "circular"
 
     scale = np.sqrt(max(chi2_red, 1.0))
     zx = (visits["xi"].to_numpy(dtype=float) - mx) / (visits["sxi"].to_numpy(dtype=float) * scale)
@@ -2762,7 +2783,7 @@ def apply_chauvenet(moon, year, group, visits, fit, required_pole):
     z_limit = float(np.sqrt(2.0) * erfcinv(0.5 / n_meas))
 
     info = {"removed": [], "chi2_red_before": chi2_red, "period_before": fit["period"],
-            "z_limit": z_limit, "applied": False}
+            "z_limit": z_limit, "applied": False, "model": model_name}
     if not bad.any():
         return group, visits, fit, info
 
@@ -2777,7 +2798,7 @@ def apply_chauvenet(moon, year, group, visits, fit, required_pole):
             "data": " ".join(images["data"].astype(str)) if "data" in images else "",
             "datetime": images["datetime"].mean(),
             "z_east": float(zx[i]), "z_north": float(zy[i]),
-            "z_limit": z_limit, "n_measurements": n_meas,
+            "z_limit": z_limit, "n_measurements": n_meas, "model": model_name,
         })
 
     kept = group.loc[~np.isin(index, np.flatnonzero(bad))].copy()
@@ -2968,6 +2989,7 @@ def fit_and_plot_orbits(df, out_dir, initial_periods=None, parent_body=None):
                 record["chauvenet_removed_visits"] = len(done)
                 record["chauvenet_removed_images"] = " ".join(r["images"] for r in done)
                 record["chi2_red_before_chauvenet"] = info["chi2_red_before"]
+                record["chauvenet_model"] = info["model"]
                 record["period_days_before_chauvenet"] = info["period_before"]
 
             if fit is None:
