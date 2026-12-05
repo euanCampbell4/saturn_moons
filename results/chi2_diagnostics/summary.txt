@@ -3,39 +3,39 @@
 ========================================================================
 
 Test 1 - few bad points or every point? (per moon)
-  dione      chi2_red   3.67   width of residual/error 1.78 (expected 1)   beyond 3 sigma   6%   top two visits give  66% of chi2
-  enceladus  chi2_red   6.50   width of residual/error 2.21 (expected 1)   beyond 3 sigma  15%   top two visits give  73% of chi2
+  dione      chi2_red   1.43   width of residual/error 1.09 (expected 1)   beyond 3 sigma   0%   top two visits give  48% of chi2
+  enceladus  chi2_red   2.51   width of residual/error 1.20 (expected 1)   beyond 3 sigma   6%   top two visits give  59% of chi2
   iapetus    chi2_red   6.23   width of residual/error 1.41 (expected 1)   beyond 3 sigma   0%   top two visits give  81% of chi2
   rhea       chi2_red   1.99   width of residual/error 1.23 (expected 1)   beyond 3 sigma   4%   top two visits give  38% of chi2
-  tethys     chi2_red   3.23   width of residual/error 1.67 (expected 1)   beyond 3 sigma   7%   top two visits give  61% of chi2
-  titan      chi2_red   5.88   width of residual/error 2.19 (expected 1)   beyond 3 sigma   9%   top two visits give  54% of chi2
+  tethys     chi2_red   1.52   width of residual/error 1.12 (expected 1)   beyond 3 sigma   0%   top two visits give  37% of chi2
+  titan      chi2_red   3.99   width of residual/error 1.79 (expected 1)   beyond 3 sigma   9%   top two visits give  40% of chi2
   triton     chi2_red   1.22   width of residual/error 1.00 (expected 1)   beyond 3 sigma   0%   top two visits give  58% of chi2
 
 Test 2 - shared planet-centre error (moons in the same image, control moons ['triton'] left out)
-  128 pairs of moons from 18 images.
-  Correlation of residuals: east r = +0.77 (p = 8.8e-27), north r = +0.47 (p = 2.7e-08).
-  Removing each image's shared shift: chi2 496.8 -> 137.5; by chance alone it would fall to about 386.9.
+  118 pairs of moons from 17 images.
+  Correlation of residuals: east r = +0.42 (p = 1.7e-06), north r = +0.42 (p = 1.9e-06).
+  Removing each image's shared shift: chi2 253.0 -> 111.5; by chance alone it would fall to about 193.0.
   A positive r with small p, and chi2 falling well below the chance value,
   mean part of the scatter is the planet's centre, shared by every moon.
 
 Tests 4 and 5 - Spearman rank correlation of |residual|/error with:
   moon           distance from planet                   FWHM
-  dione      r = +0.05 (p =   0.85)      r = +0.05 (p =   0.86)
-  enceladus  r = -0.19 (p =    0.6)      r = -0.10 (p =   0.78)
+  dione      r = +0.24 (p =   0.38)      r = +0.06 (p =   0.84)
+  enceladus  r = -0.25 (p =   0.52)      r = -0.02 (p =   0.97)
   iapetus    r = -0.50 (p =   0.39)      r = -0.10 (p =   0.87)
   rhea       r = +0.50 (p =  0.082)      r = -0.09 (p =   0.77)
-  tethys     r = -0.25 (p =   0.38)      r = -0.22 (p =   0.43)
-  titan      r = +0.25 (p =   0.33)      r = +0.14 (p =   0.59)
+  tethys     r = +0.12 (p =   0.68)      r = +0.12 (p =   0.69)
+  titan      r = +0.12 (p =   0.66)      r = +0.40 (p =   0.12)
   triton     r = +0.20 (p =   0.51)      r = +0.41 (p =   0.17)
-  all Saturn r = +0.09 (p =   0.45)      r = -0.07 (p =   0.53)
+  all Saturn r = +0.20 (p =  0.095)      r = +0.08 (p =    0.5)
   Median |residual|/error by pixel scale:
-    0.56"/px: 1.38  (12 visits)
-    0.91"/px: 1.34  (12 visits)
-    0.92"/px: 1.08  (10 visits)
-    0.93"/px: 0.97  (17 visits)
-    0.98"/px: 0.69  (8 visits)
-    0.99"/px: 1.70  (13 visits)
-    1.07"/px: 1.08  (4 visits)
+    0.56"/px: 1.45  (12 visits)
+    0.91"/px: 1.03  (8 visits)
+    0.92"/px: 1.00  (10 visits)
+    0.93"/px: 1.01  (17 visits)
+    0.98"/px: 0.67  (8 visits)
+    0.99"/px: 1.17  (13 visits)
+    1.07"/px: 0.96  (4 visits)
 
 Bad nights - every moon's residuals, grouped by night, per planet
   (Kruskal-Wallis: small p means some nights are worse than others.
@@ -52,31 +52,31 @@ Bad nights - every moon's residuals, grouped by night, per planet
     27 Oct 2026  median |res|/err  0.42   mean east -0.07   mean north +0.04   2 visits (triton)   FWHM 3.8
     11 Nov 2026  median |res|/err  0.38   mean east -0.16   mean north +0.51   1 visits (triton)   FWHM 4.0
     12 Nov 2026  median |res|/err  0.34   mean east +0.37   mean north +0.30   1 visits (triton)   FWHM 3.5
-  Saturn: Kruskal-Wallis p = 0.0015. Nights, worst first:
-    27 Oct 2026  median |res|/err  2.92   mean east +1.88   mean north -1.52   9 visits (dione enceladus iapetus tethys titan)   FWHM 3.2
-    10 Oct 2026  median |res|/err  1.70   mean east -1.55   mean north -1.59   5 visits (dione enceladus rhea tethys titan)   FWHM 3.5
-    04 Nov 2026  median |res|/err  1.55   mean east -1.39   mean north -2.24   4 visits (dione enceladus tethys titan)   FWHM 77.7
-    30 Oct 2026  median |res|/err  1.44   mean east -0.98   mean north +1.31   4 visits (dione rhea tethys titan)   FWHM 16.7
-    16 Oct 2026  median |res|/err  1.40   mean east -0.48   mean north +1.67   5 visits (dione enceladus rhea tethys titan)   FWHM 4.1
-    09 Nov 2026  median |res|/err  1.38   mean east -0.12   mean north -0.71   8 visits (dione enceladus rhea titan)   FWHM 3.1
-    12 Nov 2026  median |res|/err  1.29   mean east +0.80   mean north -1.27   3 visits (rhea tethys titan)   FWHM 10.2
-    21 Nov 2026  median |res|/err  1.08   mean east -0.78   mean north +0.86   4 visits (dione iapetus tethys titan)   FWHM 5.3
-    13 Nov 2026  median |res|/err  1.08   mean east +1.02   mean north -0.60   6 visits (dione enceladus iapetus rhea tethys titan)   FWHM 3.4
-    03 Nov 2026  median |res|/err  0.86   mean east +0.66   mean north -0.49   4 visits (dione rhea tethys titan)   FWHM 2.5
-    14 Nov 2026  median |res|/err  0.85   mean east -0.09   mean north +0.51   3 visits (dione tethys titan)   FWHM 4.9
-    13 Oct 2026  median |res|/err  0.82   mean east -0.74   mean north -0.35   3 visits (rhea tethys titan)   FWHM 4.5
-    31 Oct 2026  median |res|/err  0.81   mean east -0.00   mean north -0.79   5 visits (dione enceladus rhea tethys titan)   FWHM 24.5
-    22 Oct 2026  median |res|/err  0.63   mean east +0.08   mean north +0.43   5 visits (dione enceladus iapetus rhea titan)   FWHM 3.3
-    11 Nov 2026  median |res|/err  0.59   mean east -0.38   mean north +0.14   4 visits (dione rhea tethys titan)   FWHM 3.4
-    30 Nov 2026  median |res|/err  0.56   mean east +0.05   mean north -0.82   4 visits (dione iapetus rhea tethys)   FWHM 32.0
+  Saturn: Kruskal-Wallis p = 0.15. Nights, worst first:
+    27 Oct 2026  median |res|/err  1.67   mean east -1.08   mean north -1.25   5 visits (dione enceladus iapetus tethys titan)   FWHM 3.3
+    30 Oct 2026  median |res|/err  1.59   mean east -0.92   mean north +1.31   4 visits (dione rhea tethys titan)   FWHM 16.7
+    09 Nov 2026  median |res|/err  1.51   mean east -0.19   mean north -0.62   8 visits (dione enceladus rhea titan)   FWHM 3.1
+    04 Nov 2026  median |res|/err  1.46   mean east -1.36   mean north -2.20   4 visits (dione enceladus tethys titan)   FWHM 77.7
+    16 Oct 2026  median |res|/err  1.17   mean east -0.13   mean north +1.67   5 visits (dione enceladus rhea tethys titan)   FWHM 4.1
+    10 Oct 2026  median |res|/err  1.17   mean east -0.78   mean north -1.61   5 visits (dione enceladus rhea tethys titan)   FWHM 3.5
+    12 Nov 2026  median |res|/err  1.16   mean east +0.88   mean north -1.28   3 visits (rhea tethys titan)   FWHM 10.2
+    13 Nov 2026  median |res|/err  1.12   mean east +1.08   mean north -0.56   6 visits (dione enceladus iapetus rhea tethys titan)   FWHM 3.4
+    21 Nov 2026  median |res|/err  0.96   mean east -0.76   mean north +0.90   4 visits (dione iapetus tethys titan)   FWHM 5.3
+    14 Nov 2026  median |res|/err  0.93   mean east -0.25   mean north +0.57   3 visits (dione tethys titan)   FWHM 4.9
+    31 Oct 2026  median |res|/err  0.86   mean east +0.10   mean north -0.79   5 visits (dione enceladus rhea tethys titan)   FWHM 24.5
+    03 Nov 2026  median |res|/err  0.72   mean east +0.57   mean north -0.37   4 visits (dione rhea tethys titan)   FWHM 2.5
+    13 Oct 2026  median |res|/err  0.68   mean east -0.87   mean north -0.36   3 visits (rhea tethys titan)   FWHM 4.5
+    22 Oct 2026  median |res|/err  0.66   mean east -0.01   mean north +0.44   5 visits (dione enceladus iapetus rhea titan)   FWHM 3.3
+    30 Nov 2026  median |res|/err  0.65   mean east +0.01   mean north -0.82   4 visits (dione iapetus rhea tethys)   FWHM 32.0
+    11 Nov 2026  median |res|/err  0.54   mean east -0.14   mean north +0.09   4 visits (dione rhea tethys titan)   FWHM 3.4
 
 Test 6 - chi2_red against orbit size (inner to outer)
   triton     a =    17.0"   chi2_red = 1.22  (control: no rings or glare)
-  enceladus  a =    38.1"   chi2_red = 6.50
-  tethys     a =    47.5"   chi2_red = 3.23
-  dione      a =    60.1"   chi2_red = 3.67
+  enceladus  a =    39.4"   chi2_red = 2.51
+  tethys     a =    47.7"   chi2_red = 1.52
+  dione      a =    60.5"   chi2_red = 1.43
   rhea       a =    84.6"   chi2_red = 1.99
-  titan      a =   196.5"   chi2_red = 5.88
+  titan      a =   196.0"   chi2_red = 3.99
   iapetus    a =   559.0"   chi2_red = 6.23
 
 ========================================================================
@@ -85,23 +85,21 @@ JACKKNIFE (leave one visit out)
 Run on the data after Chauvenet's criterion (same data as orbit_fits.csv).
 Fit error = covariance x sqrt(max(chi2_red, 1)); jackknife error from the
 spread of the leave-one-out fits (alias jumps > 2% in P left out).
-  dione      2026  P = 2.7366 d   fit +/- 0.0006   jackknife +/- 0.0003   a: fit +/- 0.39", jackknife +/- 0.29"
-                   0 alias jump(s), 0 failed of 15; most influential visit: img0120 (moves P by -0.0002 d)
-                   (jackknife after Chauvenet removed: img0144)
+  dione      2026  P = 2.7368 d   fit +/- 0.0005   jackknife +/- 0.0003   a: fit +/- 0.35", jackknife +/- 0.30"
+                   0 alias jump(s), 0 failed of 14; most influential visit: img0009 (moves P by +0.0002 d)
+                   (jackknife after Chauvenet removed: img0159)
   enceladus  2026  P = 1.3705 d   fit +/- 0.0015   jackknife +/- 0.0019   a: fit +/- 0.77", jackknife +/- 0.86"
                    1 alias jump(s), 0 failed of 9; most influential visit: img0009 (moves P by -0.0015 d)
-                   (jackknife after Chauvenet removed: img0144)
-  iapetus    2026  P = 78.3510 d   fit +/- 0.1727   jackknife +/- nan   a: fit +/- 3.40", jackknife +/- nan"
+  iapetus    2026  P = 78.3510 d   fit +/- 0.1728   jackknife +/- nan   a: fit +/- 3.40", jackknife +/- nan"
                    e = 0.0429   fit +/- 0.0491   jackknife +/- nan
                    0 alias jump(s), 5 failed of 5; most influential visit: nan (moves P by +nan d)
-  rhea       2026  P = 4.5151 d   fit +/- 0.0012   jackknife +/- 0.0010   a: fit +/- 0.59", jackknife +/- 0.53"
+  rhea       2026  P = 4.5151 d   fit +/- 0.0012   jackknife +/- 0.0011   a: fit +/- 0.59", jackknife +/- 0.53"
                    0 alias jump(s), 0 failed of 13; most influential visit: img0120 (moves P by -0.0008 d)
   tethys     2026  P = 1.8880 d   fit +/- 0.0004   jackknife +/- 0.0006   a: fit +/- 0.43", jackknife +/- 0.50"
                    0 alias jump(s), 0 failed of 14; most influential visit: img0009 (moves P by -0.0004 d)
-                   (jackknife after Chauvenet removed: img0144)
-  titan      2026  P = 15.9338 d   fit +/- 0.0309   jackknife +/- 0.0478   a: fit +/- 1.25", jackknife +/- 2.14"
-                   e = 0.0414   fit +/- 0.0068   jackknife +/- 0.0125
-                   0 alias jump(s), 0 failed of 16; most influential visit: img0009 (moves P by +0.0391 d)
-                   (jackknife after Chauvenet removed: img0144)
+  titan      2026  P = 15.9378 d   fit +/- 0.0236   jackknife +/- 0.0423   a: fit +/- 1.10", jackknife +/- 1.58"
+                   e = 0.0312   fit +/- 0.0056   jackknife +/- 0.0059
+                   0 alias jump(s), 0 failed of 15; most influential visit: img0009 (moves P by +0.0316 d)
+                   (jackknife after Chauvenet removed: img5675)
   triton     2026  P = 5.8672 d   fit +/- 0.0105   jackknife +/- 0.0078   a: fit +/- 0.28", jackknife +/- 0.29"
                    0 alias jump(s), 0 failed of 13; most influential visit: img0292 (moves P by -0.0038 d)
