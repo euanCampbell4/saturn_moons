@@ -937,7 +937,6 @@ def _sky_axes_labels(ax, parent="planet", in_km=True):
     ax.set_ylabel(f"Distance north of {parent.capitalize()} ({unit})   north ↑")
     ax.invert_xaxis()      # east on the left, as on the sky
     ax.set_aspect("equal", adjustable="datalim")
-    ax.grid(True, alpha=0.3)
 
 
 def plot_moon_year(group, fit, moon, year, parent, origin, path):
@@ -1044,7 +1043,6 @@ def plot_moon_year(group, fit, moon, year, parent, origin, path):
     ax_sep.set_xlabel("Days since first image")
     ax_sep.set_ylabel(f"Distance from {parent.capitalize()} on the sky ({unit})")
     ax_sep.set_ylim(bottom=0)
-    ax_sep.grid(True, alpha=0.3)
     ax_sep.legend(fontsize=8)
 
     # ---- RA and Dec against time ----------------------------
@@ -1070,7 +1068,6 @@ def plot_moon_year(group, fit, moon, year, parent, origin, path):
         ax.axhline(0, color="0.5", lw=0.8)
         ax.set_xlabel("Days since first image")
         ax.set_ylabel(name)
-        ax.grid(True, alpha=0.3)
         ax.legend(fontsize=8)
 
     if fit is not None:
@@ -1252,7 +1249,6 @@ def plot_residuals(group, fit, moon, year, parent, path):
             text += ";  no measured error (ephemeris)"
         ax.text(0.01, 0.95, text, transform=ax.transAxes, va="top", fontsize=8.5)
         ax.set_ylabel(f"{name}\nresidual (10$^3$ km)")
-        ax.grid(True, alpha=0.3)
         span = np.nanmax(np.abs(r[ok]) + (bar if bar is not None else 0)) / unit
         ax.set_ylim(-1.25 * span, 1.25 * span)
 
@@ -1276,7 +1272,6 @@ def plot_residuals(group, fit, moon, year, parent, path):
     ax_map.set_xlim(-lim, lim)
     ax_map.set_ylim(-lim, lim)
     ax_map.set_aspect("equal")
-    ax_map.grid(True, alpha=0.3)
     ax_map.set_xlabel("East residual (10$^3$ km)")
     ax_map.set_ylabel("North residual (10$^3$ km)")
     ax_map.set_title("Where each point lies relative to the orbit\n(red cross = exactly on it)",
@@ -1471,7 +1466,6 @@ def plot_orbit_3d(group, fit, moon, year, parent, origin, path):
         ax.set_xlim(-radius / scale, radius / scale)
         ax.set_ylim(-radius / scale, radius / scale)
         ax.set_aspect("equal")
-        ax.grid(True, alpha=0.3)
         ax.set_xlabel(xlabel)
         ax.set_ylabel(ylabel)
         ax.set_title(title)
@@ -1643,6 +1637,7 @@ def plot_system_3d(groups, fits, parent, year, path):
     ax_note = fig.add_subplot(2, 2, 4)
     ax_note.axis("off")
 
+
     # Planet drawn to scale.
     r_planet = PLANET_RADIUS_KM.get(parent, 0.0) / scale
     if r_planet > 0:
@@ -1736,7 +1731,6 @@ def plot_system_3d(groups, fits, parent, year, path):
         ax.set_xlim(-lim, lim)
         ax.set_ylim(-lim, lim)
         ax.set_aspect("equal")
-        ax.grid(True, alpha=0.3)
         ax.set_title(title, fontsize=9)
         ax.set_xlabel(f"{xlabel} (10$^6$ km)", fontsize=8)
         ax.set_ylabel(f"{ylabel} (10$^6$ km)", fontsize=8)
@@ -1905,7 +1899,6 @@ def make_orbit_animation(groups, fits, parent, year, path_stem):
 
     for ax in (ax_sky, ax_top):
         ax.set_aspect("equal")
-        ax.grid(alpha=0.3)
         ax.scatter([0], [0], s=180, color="gold", edgecolor="k", zorder=5)
 
     ax_sky.set_xlim(-reach / scale, reach / scale)
