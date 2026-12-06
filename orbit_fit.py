@@ -72,6 +72,18 @@ from mpl_toolkits.mplot3d import Axes3D  # noqa: F401  (registers the 3D project
 from scipy.optimize import least_squares, minimize_scalar
 from scipy.stats import f as f_distribution
 
+# Shared plot typography and line weights.
+plt.rcParams.update({
+    "axes.grid": False,
+    "axes.titlesize": 15,
+    "axes.labelsize": 17,
+    "xtick.labelsize": 13,
+    "ytick.labelsize": 13,
+    "legend.fontsize": 11,
+    "lines.linewidth": 2.5,
+    "axes.linewidth": 1.5,
+})
+
 
 # ============================================================
 # CONFIGURATION
@@ -196,6 +208,19 @@ ECCENTRIC_MIN_VISITS = {"iapetus": 5}
 PLANET_RADIUS_KM = {"saturn": 60268.0, "neptune": 24764.0}
 
 ARCSEC_PER_RAD = 206264.80624709636
+
+
+def _style_axes(*axes):
+    """Apply consistent, larger axis text and remove all plot grids."""
+    for ax in axes:
+        ax.grid(False)
+        ax.tick_params(labelsize=12)
+        for name in ("xaxis", "yaxis", "zaxis"):
+            axis = getattr(ax, name, None)
+            if axis is not None:
+                axis.label.set_fontsize(13)
+                if hasattr(axis, "_axinfo"):
+                    axis._axinfo["grid"]["show"] = False
 
 
 # ============================================================
@@ -933,8 +958,8 @@ def _sky_axes_labels(ax, parent="planet", in_km=True):
     # and Dec (north) directions. Each night is converted to km with that
     # night's distance, so a change in distance does not change the size.
     unit = "10$^3$ km" if in_km else "arcsec"
-    ax.set_xlabel(f"Distance east of {parent.capitalize()} ({unit})   ← east")
-    ax.set_ylabel(f"Distance north of {parent.capitalize()} ({unit})   north ↑")
+    ax.set_xlabel(f"Distance east of {parent.capitalize()} ({unit})")
+    ax.set_ylabel(f"Distance north of {parent.capitalize()} ({unit})")
     ax.invert_xaxis()      # east on the left, as on the sky
     ax.set_aspect("equal", adjustable="datalim")
 
@@ -1002,18 +1027,17 @@ def plot_moon_year(group, fit, moon, year, parent, origin, path):
     if fit is not None:
         tt = np.linspace(0, fit["period"], 600)
         ex, ey = model_xy(tt)
-        ax_sky.plot(ex, ey, "--", color="tab:red", lw=1.2, label="Fitted orbit")
+        ax_sky.plot(ex, ey, "--", color="tab:red", lw=1.5, label="Fitted orbit")
 
         mx, my = model_xy(t)
         for x1, y1, x2, y2 in zip(xi, eta, mx, my):
-            ax_sky.plot([x1, x2], [y1, y2], "-", color="tab:red", lw=0.8)
+            ax_sky.plot([x1, x2], [y1, y2], "-", color="tab:red", lw=1.1)
 
     if ecc is not None:
         ex2, ey2 = ecc_xy(np.linspace(0, ecc["period"], 600))
-        ax_sky.plot(ex2, ey2, "-", color="tab:orange", lw=1.4,
+        ax_sky.plot(ex2, ey2, "-", color="tab:orange", lw=1.7,
                     label=f"Eccentric fit (e = {ecc['e']:.3f})")
 
-    ax_sky.set_title("Orbit on the sky (equal scale)")
     _sky_axes_labels(ax_sky, parent, in_km)
     ax_sky.legend(fontsize=8, loc="upper right")
 
@@ -1039,7 +1063,6 @@ def plot_moon_year(group, fit, moon, year, parent, origin, path):
             abs(fit["k"]) * fit["a"] * ref, ls=":", color="tab:blue", lw=1,
             label=f"b = {abs(fit['k']) * fit['a'] * ref:,.1f} {unit_short} (min)",
         )
-    ax_sep.set_title(f"Separation from {parent.capitalize()}")
     ax_sep.set_xlabel("Days since first image")
     ax_sep.set_ylabel(f"Distance from {parent.capitalize()} on the sky ({unit})")
     ax_sep.set_ylim(bottom=0)
@@ -1083,7 +1106,6 @@ def plot_moon_year(group, fit, moon, year, parent, origin, path):
     else:
         title = f"{moon.capitalize()} {year}: no orbit fit (too few separate visits)"
 
-    fig.suptitle(title, fontsize=10)
     fig.text(
         0.5, 0.005,
         f"Origin of time axis: {origin:%Y-%m-%d %H:%M}.   Distances are projected "
@@ -1092,6 +1114,7 @@ def plot_moon_year(group, fit, moon, year, parent, origin, path):
         ha="center", fontsize=8,
     )
     fig.tight_layout(rect=(0, 0.02, 1, 0.97))
+    _style_axes(*axes.flat)
     fig.savefig(path, dpi=160)
     plt.close(fig)
 
@@ -1235,7 +1258,7 @@ def plot_residuals(group, fit, moon, year, parent, path):
     for ax, r, e, name in zip(axes, res, errs, names):
         ok = np.isfinite(r)
         bar = _bars(e[ok]) if np.isfinite(e[ok]).any() else None
-        ax.axhline(0, color="tab:red", lw=1.2, label="Fitted orbit")
+        ax.axhline(0, color="tab:red", lw=1.5, label="Fitted orbit")
         ax.errorbar(
             t[ok], r[ok] / unit, yerr=None if bar is None else bar / unit,
             fmt="o", ms=5, color="tab:blue", ecolor="0.2", elinewidth=1.2,
@@ -1256,8 +1279,8 @@ def plot_residuals(group, fit, moon, year, parent, path):
     axes[-1].set_xlabel("Days since first image")
 
     ok = np.isfinite(res[0]) & np.isfinite(res[1])
-    ax_map.axhline(0, color="0.7", lw=0.8)
-    ax_map.axvline(0, color="0.7", lw=0.8)
+    ax_map.axhline(0, color="0.7", lw=1.1)
+    ax_map.axvline(0, color="0.7", lw=1.1)
     ax_map.errorbar(
         res[0][ok] / unit, res[1][ok] / unit,
         xerr=_bars(err_x[ok]) / unit if _bars(err_x[ok]) is not None else None,
@@ -1274,21 +1297,15 @@ def plot_residuals(group, fit, moon, year, parent, path):
     ax_map.set_aspect("equal")
     ax_map.set_xlabel("East residual (10$^3$ km)")
     ax_map.set_ylabel("North residual (10$^3$ km)")
-    ax_map.set_title("Where each point lies relative to the orbit\n(red cross = exactly on it)",
-                     fontsize=9)
     fig.colorbar(sc, ax=ax_map, label="Days since first image", shrink=0.8)
 
-    fig.suptitle(
-        f"{moon.capitalize()} {year}: measured minus {model_name}, error bars at true size"
-        f"   (chi2_red = {fit['chi2_red']:.1f})",
-        fontsize=10,
-    )
     fig.text(
         0.99, 0.01,
         "If the errors described the scatter, about two thirds of the bars would cross the red line.",
         ha="right", va="bottom", fontsize=8, color="0.3",
     )
     fig.tight_layout(rect=(0, 0.02, 1, 0.95))
+    _style_axes(*(axes + [ax_map]))
     fig.savefig(path, dpi=150)
     plt.close(fig)
 
@@ -1422,12 +1439,12 @@ def plot_orbit_3d(group, fit, moon, year, parent, origin, path):
     if curve is not None:
         ax3.plot(
             curve[0] / scale, curve[1] / scale, curve[2] / scale,
-            "--", color="tab:red", lw=1.2, label="Fitted orbit",
+            "--", color="tab:red", lw=1.5, label="Fitted orbit",
         )
     if ecc_curve is not None:
         ax3.plot(
             ecc_curve[0] / scale, ecc_curve[1] / scale, ecc_curve[2] / scale,
-            "-", color="tab:orange", lw=1.4,
+            "-", color="tab:orange", lw=1.7,
             label=f"Eccentric fit (e = {ecc['e']:.3f})",
         )
     ax3.scatter([0], [0], [0], color="gold", edgecolor="k", s=140,
@@ -1443,7 +1460,6 @@ def plot_orbit_3d(group, fit, moon, year, parent, origin, path):
     ax3.set_zlabel("Towards Earth (10$^6$ km)")
     ax3.view_init(elev=22, azim=-60)
     ax3.legend(fontsize=7, loc="upper left")
-    ax3.set_title("3D orbit")
 
     def panel(ax, xs, ys, cxs, cys, xlabel, ylabel, title, ecc_xy=None,
               xerr=None, yerr=None):
@@ -1458,17 +1474,16 @@ def plot_orbit_3d(group, fit, moon, year, parent, origin, path):
         ax.scatter(xs / scale, ys / scale, c=obs_t, cmap="viridis", s=34,
                    zorder=3)
         if cxs is not None:
-            ax.plot(cxs / scale, cys / scale, "--", color="tab:red", lw=1.2)
+            ax.plot(cxs / scale, cys / scale, "--", color="tab:red", lw=1.5)
         if ecc_xy is not None:
             ax.plot(ecc_xy[0] / scale, ecc_xy[1] / scale, "-",
-                    color="tab:orange", lw=1.4)
+                    color="tab:orange", lw=1.7)
         ax.plot(0, 0, "o", color="gold", mec="k", ms=11, zorder=4)
         ax.set_xlim(-radius / scale, radius / scale)
         ax.set_ylim(-radius / scale, radius / scale)
         ax.set_aspect("equal")
         ax.set_xlabel(xlabel)
         ax.set_ylabel(ylabel)
-        ax.set_title(title)
 
     cxk, cyk, czk = curve if curve is not None else (None, None, None)
 
@@ -1501,8 +1516,8 @@ def plot_orbit_3d(group, fit, moon, year, parent, origin, path):
     if approximate:
         title += "\napproximate scale: no dSat column, assumed distance used"
 
-    fig.suptitle(title, fontsize=10)
     fig.tight_layout(rect=(0, 0.025, 1, 0.95))
+    _style_axes(ax3, ax_sky, ax_top, ax_side)
     fig.savefig(path, dpi=150)
     plt.close(fig)
 
@@ -1721,8 +1736,6 @@ def plot_system_3d(groups, fits, parent, year, path):
     ax3.set_zlabel("Towards Earth (10$^6$ km)")
     ax3.view_init(elev=22, azim=-60)
     ax3.legend(fontsize=8, loc="upper left")
-    ax3.set_title(f"{parent.capitalize()} system in 3D")
-
     for ax, title, xlabel, ylabel in (
         (ax_sky, "From Earth", "East", "North"),
         (ax_top, "East vs depth", "East", "Towards Earth"),
@@ -1731,10 +1744,8 @@ def plot_system_3d(groups, fits, parent, year, path):
         ax.set_xlim(-lim, lim)
         ax.set_ylim(-lim, lim)
         ax.set_aspect("equal")
-        ax.set_title(title, fontsize=9)
-        ax.set_xlabel(f"{xlabel} (10$^6$ km)", fontsize=8)
-        ax.set_ylabel(f"{ylabel} (10$^6$ km)", fontsize=8)
-        ax.tick_params(labelsize=7)
+        ax.set_xlabel(f"{xlabel} (10$^6$ km)")
+        ax.set_ylabel(f"{ylabel} (10$^6$ km)")
 
     ax_top.invert_xaxis()
 
@@ -1772,8 +1783,9 @@ def plot_system_3d(groups, fits, parent, year, path):
     title = f"{parent.capitalize()} system, {year}"
     if approximate:
         title += "  (approximate scale: assumed planet distance)"
-    fig.suptitle(title, fontsize=11)
+
     fig.tight_layout(rect=(0, 0, 1, 0.95))
+    _style_axes(ax3, ax_sky, ax_top)
     fig.savefig(path, dpi=150)
     plt.close(fig)
 
@@ -1906,21 +1918,19 @@ def make_orbit_animation(groups, fits, parent, year, path_stem):
                     max(reach_y, 0.25 * reach) / scale)
     ax_sky.set_xlabel(f"East ({unit})")
     ax_sky.set_ylabel(f"North ({unit})")
-    ax_sky.set_title("View from Earth")
 
     ax_top.set_xlim(-reach / scale, reach / scale)      # same east direction as the left panel
     ax_top.set_ylim(-reach / scale, reach / scale)
     ax_top.set_xlabel(f"East ({unit})")
     ax_top.set_ylabel(f"Towards Earth ({unit})")
-    ax_top.set_title("East vs depth (closest to a view from above)")
 
     artists = {}
 
     for moon, tr in tracks.items():
         c = colours[moon]
         cx, cy, cz = tr["curve"]
-        ax_sky.plot(cx / scale, cy / scale, "-", color=c, lw=0.8, alpha=0.35)
-        ax_top.plot(cx / scale, cz / scale, "-", color=c, lw=0.8, alpha=0.35)
+        ax_sky.plot(cx / scale, cy / scale, "-", color=c, lw=1.1, alpha=0.35)
+        ax_top.plot(cx / scale, cz / scale, "-", color=c, lw=1.1, alpha=0.35)
 
         label = moon.capitalize() + (" (eccentric)" if tr["ecc"] else "")
 
@@ -1941,7 +1951,6 @@ def make_orbit_animation(groups, fits, parent, year, path_stem):
         *ax_sky.get_legend_handles_labels(), loc="upper center",
         bbox_to_anchor=(0.5, 0.945), ncol=len(tracks), fontsize=9, frameon=False,
     )
-    clock = fig.suptitle("", fontsize=12)
     fig.text(
         0.5, 0.015,
         "Dots: fitted orbits.  Diamonds: real measurements, shown from the "
@@ -1949,12 +1958,12 @@ def make_orbit_animation(groups, fits, parent, year, path_stem):
         ha="center", fontsize=8, color="0.35",
     )
     fig.tight_layout(rect=(0, 0.035, 1, 0.90))
+    _style_axes(ax_sky, ax_top)
 
     def draw(frame):
         now = times[frame]
         stamp = start + pd.Timedelta(days=float(now))
-        clock.set_text(f"{parent.capitalize()} system, {year}   "
-                       f"{stamp:%d %b %Y  %H:%M}")
+        _ = stamp
 
         for moon, tr in tracks.items():
             a = artists[moon]
@@ -2031,7 +2040,7 @@ def plot_system_view(year_df, fits, parent, year, path):
             g["sky_x_arcsec"].to_numpy(dtype=float) * each,
             g["sky_y_arcsec"].to_numpy(dtype=float) * each,
             xerr=_bars(sx * each), yerr=_bars(sy * each),
-            fmt="o", color=colour, ecolor=colour, elinewidth=0.9, capsize=2,
+            fmt="o", color=colour, ecolor=colour, elinewidth=1.5, capsize=2,
             ms=5, label=moon.capitalize(), zorder=4,
         )
 
@@ -2039,12 +2048,12 @@ def plot_system_view(year_df, fits, parent, year, path):
         if fit is not None:
             tt = np.linspace(0, fit["period"], 600)
             ex, ey = model_from_fit(fit, tt)
-            ax.plot(ex * ref, ey * ref, "--", color=colour, lw=1)
+            ax.plot(ex * ref, ey * ref, "--", color=colour, lw=1.3)
 
-    ax.set_title(f"{parent.capitalize()} system on the sky, {year}", fontsize=11)
     _sky_axes_labels(ax, parent, in_km)
     ax.legend(fontsize=8, ncol=2)
     fig.tight_layout()
+    _style_axes(ax)
     fig.savefig(path, dpi=160)
     plt.close(fig)
 
@@ -2318,7 +2327,7 @@ def _plot_joint(moon, label, tc, season, season_list, xi, eta, sxi, seta,
         ok = season == s
         sea = np.full(len(tt), s)
         mx, my = _joint_model(tt, sea, a, period, phase, ks, psis)
-        ax_sky.plot(mx * scale, my * scale, "--", color=c, lw=1.2)
+        ax_sky.plot(mx * scale, my * scale, "--", color=c, lw=1.5)
         ax_sky.errorbar(xi[ok] * scale, eta[ok] * scale, xerr=sxi[ok] * scale,
                         yerr=seta[ok] * scale, fmt="o", color=c, ms=5, capsize=2,
                         label=f"{year} (b/a = {abs(ks[s]):.2f})")
@@ -2333,13 +2342,12 @@ def _plot_joint(moon, label, tc, season, season_list, xi, eta, sxi, seta,
     ax_sky.plot(0, 0, "o", color="gold", mec="k", ms=12)
     ax_sky.invert_xaxis()
     ax_sky.set_aspect("equal", adjustable="datalim")
-    ax_sky.set_xlabel(f"Distance east ({unit})   ← east")
+    ax_sky.set_xlabel(f"Distance east ({unit})")
     ax_sky.set_ylabel(f"Distance north ({unit})")
-    ax_sky.set_title("Both seasons on the sky (each with its own viewing angle)")
     ax_sky.legend(fontsize=8)
 
     ok = np.isfinite(chi2_grid)
-    ax_chi.plot(grid[ok], np.maximum(chi2_grid[ok] - chi2_best, 0.0), "k-", lw=0.8)
+    ax_chi.plot(grid[ok], np.maximum(chi2_grid[ok] - chi2_best, 0.0), "k-", lw=1.1)
     ax_chi.set_ylim(bottom=0)
     ax_chi.axhline(ALIAS_DELTA_CHI2 * 1.0, color="tab:red", ls="--", lw=1,
                    label=f"Δχ² = {ALIAS_DELTA_CHI2:g}")
@@ -2347,7 +2355,6 @@ def _plot_joint(moon, label, tc, season, season_list, xi, eta, sxi, seta,
     ax_chi.set_yscale("symlog", linthresh=10)
     ax_chi.set_xlabel("trial period (d)")
     ax_chi.set_ylabel("χ² − best χ²")
-    ax_chi.set_title("Period search: each dip is a different number of orbits between seasons")
     ax_chi.legend(fontsize=8)
 
     for ax, name in ((ax_e, "east"), (ax_n, "north")):
@@ -2355,12 +2362,9 @@ def _plot_joint(moon, label, tc, season, season_list, xi, eta, sxi, seta,
         ax.set_ylabel(f"Distance {name} ({unit})")
         ax.set_xlim(0, 1)
         ax.legend(fontsize=8)
-    ax_e.set_title("East offset folded on the joint period")
-    ax_n.set_title("North offset folded on the joint period")
 
-    fig.suptitle(f"{moon.capitalize()} {label}: joint fit, P = {period:.3f} d. "
-                 "Error bars at true size.", fontsize=13)
     fig.tight_layout()
+    _style_axes(ax_sky, ax_chi, ax_e, ax_n)
     fig.savefig(path, dpi=130)
     plt.close(fig)
 
@@ -2481,7 +2485,7 @@ def plot_variable_tilt_track(group, visits, fit, moon, year, parent, origin, pat
     points = np.column_stack([x, y]).reshape(-1, 1, 2)
     segments = np.concatenate([points[:-1], points[1:]], axis=1)
     norm = plt.Normalize(when.min(), when.max())
-    line = LineCollection(segments, cmap="viridis", norm=norm, lw=1.6, zorder=2)
+    line = LineCollection(segments, cmap="viridis", norm=norm, lw=1.9, zorder=2)
     line.set_array(when[:-1])
     ax.add_collection(line)
 
@@ -2494,11 +2498,7 @@ def plot_variable_tilt_track(group, visits, fit, moon, year, parent, origin, pat
     span = vt["t_last"] - vt["t_first"]
     k_first = abs(vt["k0"] + vt["k_rate"] * (vt["t_first"] - vt["t_mid"]))
     k_last = abs(vt["k0"] + vt["k_rate"] * (vt["t_last"] - vt["t_mid"]))
-    ax.set_title(
-        f"{moon.capitalize()} {year}: path on the sky over {span:.0f} days "
-        f"(variable-tilt eccentric fit; b/a {k_first:.3f} → {k_last:.3f}). "
-        "Error bars at true size.", fontsize=11)
-    ax.set_xlabel(f"Distance east of {parent.capitalize()} ({unit})   ← east")
+    ax.set_xlabel(f"Distance east of {parent.capitalize()} ({unit})")
     ax.set_ylabel(f"Distance north ({unit})")
     ax.invert_xaxis()
     ax.set_aspect("equal", adjustable="datalim")
@@ -2509,6 +2509,7 @@ def plot_variable_tilt_track(group, visits, fit, moon, year, parent, origin, pat
     bar.ax.yaxis.set_major_formatter(mdates.DateFormatter("%d %b"))
     bar.set_label("date")
     fig.tight_layout()
+    _style_axes(ax)
     fig.savefig(path, dpi=140)
     plt.close(fig)
 
@@ -2541,10 +2542,10 @@ def animate_variable_tilt(group, visits, fit, moon, year, parent, origin, path_s
     norm = plt.Normalize(t.min(), t.max())
 
     fig, ax = plt.subplots(figsize=(12, 4.6))
-    ax.plot(px, py, "-", color="0.85", lw=0.8, zorder=1)
-    trail = LineCollection([], cmap=cmap, norm=norm, lw=2.0, zorder=2)
+    ax.plot(px, py, "-", color="0.85", lw=1.1, zorder=1)
+    trail = LineCollection([], cmap=cmap, norm=norm, lw=2.3, zorder=2)
     ax.add_collection(trail)
-    (current_orbit,) = ax.plot([], [], "--", color="tab:red", lw=1.1, zorder=2,
+    (current_orbit,) = ax.plot([], [], "--", color="tab:red", lw=1.4, zorder=2,
                                label="orbit at this date")
     point_colours = cmap(norm(t))
     shown = ax.scatter([], [], s=45, edgecolors="k", linewidths=0.6, zorder=4,
@@ -2558,11 +2559,10 @@ def animate_variable_tilt(group, visits, fit, moon, year, parent, origin, path_s
     ax.set_xlim(px.max() + pad, px.min() - pad)       # east on the left
     ax.set_ylim(py.min() - 2.5 * pad, py.max() + 2.5 * pad)
     ax.set_aspect("equal", adjustable="datalim")
-    ax.set_xlabel(f"Distance east of {parent.capitalize()} ({unit})   ← east")
+    ax.set_xlabel(f"Distance east of {parent.capitalize()} ({unit})")
     ax.set_ylabel(f"Distance north ({unit})")
-    ax.set_title(f"{moon.capitalize()} {year}: the orbit narrows as Saturn's rings close "
-                 "(variable-tilt eccentric fit)", fontsize=11)
     ax.legend(loc="lower right", fontsize=8)
+    _style_axes(ax)
 
     frames = np.linspace(t.min(), t.max(), ANIMATION_FRAMES)
 
@@ -2637,7 +2637,7 @@ def plot_variable_tilt(group, visits, fit, moon, year, parent, origin, path):
         k = vt["k0"] + vt["k_rate"] * (tt - vt["t_mid"])
         x, y = ecc_model_vt(one, vt["a"], vt["e"], vt["psi"], k, 0.0, vt["period"],
                             vt["m0"], vt["omega"], vt["t_mid"])
-        ax_sky.plot(x * s, y * s, "--", color=colour, lw=1.2,
+        ax_sky.plot(x * s, y * s, "--", color=colour, lw=1.5,
                     label=f"orbit on {label} (b/a = {abs(k):.3f})")
     ax_sky.errorbar(xi, eta, xerr=sxi, yerr=seta, fmt="o", color="k", ms=4,
                     capsize=2, label="measured")
@@ -2646,7 +2646,6 @@ def plot_variable_tilt(group, visits, fit, moon, year, parent, origin, path):
     ax_sky.set_aspect("equal", adjustable="datalim")
     ax_sky.set_xlabel(f"Distance east of {parent.capitalize()} ({unit})   ← east")
     ax_sky.set_ylabel(f"Distance north ({unit})")
-    ax_sky.set_title("Orbit on the sky: the ellipse thins through the season")
     ax_sky.legend(fontsize=8)
 
     # b/a against time.
@@ -2656,17 +2655,14 @@ def plot_variable_tilt(group, visits, fit, moon, year, parent, origin, path):
     ax_k.plot(dg, k_line, "-", color="tab:red", label="variable-tilt fit")
     ax_k.axhline(abs(ecc["k"]), color="0.4", ls="--", label=f"fixed-tilt fit ({abs(ecc['k']):.3f})")
     span = vt["t_last"] - vt["t_first"]
-    ax_k.set_title(f"b/a changes by {vt['abs_k_rate'] * span:+.4f} ± "
-                   f"{vt['k_rate_err'] * span:.4f} over {span:.0f} days")
     ax_k.set_ylabel("b/a (= sin of the opening angle)")
     ax_k.legend(fontsize=8)
 
     # North offset against time (the minor axis is close to north-south).
     ax_n.errorbar(dates, eta, yerr=seta, fmt="o", color="k", ms=4, capsize=2, label="measured")
-    ax_n.plot(dg, fy * s, "-", color="0.5", lw=1, label="eccentric, fixed tilt")
-    ax_n.plot(dg, vy * s, "-", color="tab:red", lw=1.2, label="eccentric, variable tilt")
+    ax_n.plot(dg, fy * s, "-", color="0.5", lw=1.3, label="eccentric, fixed tilt")
+    ax_n.plot(dg, vy * s, "-", color="tab:red", lw=1.5, label="eccentric, variable tilt")
     ax_n.set_ylabel(f"Distance north ({unit})")
-    ax_n.set_title("North offset against time")
     ax_n.legend(fontsize=8)
 
     # Residuals of both models (east and north together, in units of error).
@@ -2675,18 +2671,13 @@ def plot_variable_tilt(group, visits, fit, moon, year, parent, origin, path):
     ax_r.plot(dates, r_fix, "o", color="0.5", label=f"fixed tilt (χ²_red {ecc['chi2_red']:.2f})")
     ax_r.plot(dates, r_var, "o", color="tab:red", label=f"variable tilt (χ²_red {vt['chi2_red']:.2f})")
     ax_r.set_ylabel("|residual| / error")
-    ax_r.set_title("Residuals of the two models")
     ax_r.legend(fontsize=8)
     for ax in (ax_k, ax_n, ax_r):
         ax.tick_params(axis="x", labelrotation=30)
 
     verdict = "significant" if vt["p_value"] < 0.05 else "not significant"
-    fig.suptitle(
-        f"{moon.capitalize()} {year}: eccentric orbit with variable tilt.  "
-        f"e = {vt['e']:.4f} ± {vt['e_err']:.4f} (fixed tilt: {ecc['e']:.4f}).  "
-        f"F-test p = {vt['p_value']:.2g} ({verdict}).  Error bars at true size.",
-        fontsize=12)
     fig.tight_layout()
+    _style_axes(ax_sky, ax_k, ax_n, ax_r)
     fig.savefig(path, dpi=130)
     plt.close(fig)
 
