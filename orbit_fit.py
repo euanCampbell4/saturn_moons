@@ -76,7 +76,7 @@ from scipy.stats import f as f_distribution
 plt.rcParams.update({
     "axes.grid": False,
     "axes.titlesize": 15,
-    "axes.labelsize": 17,
+    "axes.labelsize": 20,
     "xtick.labelsize": 13,
     "ytick.labelsize": 13,
     "legend.fontsize": 11,
