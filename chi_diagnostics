@@ -190,16 +190,16 @@ def visit_table(moon, group, visits, fit, year):
             "n_images": len(v),
             "fwhm_px": float(v["fwhm"].mean()),
             "pixel_scale": round(float(v["pixel_scale"].mean()), 2),
-            # Back to the angle actually seen that night (the fit works at
-            # the reference distance); a planet-centre error is the same angle
-            # for every moon in the frame.
+            # Back to the angle actually seen that night (the fit works in
+            # km); a planet-centre error is the same angle for every moon in
+            # the frame.
             "res_x_arcsec": rx / factor, "res_y_arcsec": ry / factor,
             "err_x_arcsec": sx / factor, "err_y_arcsec": sy / factor,
             "norm_x": rx / sx, "norm_y": ry / sy,
             "chi2_contribution": (rx / sx) ** 2 + (ry / sy) ** 2,
             "separation_arcsec": float(np.hypot(vis["xi"], vis["eta"]) / factor),
             "model": model, "chi2_red_fit": chi2_red,
-            "a_arcsec": fit["a"],
+            "a_km": fit["a"],
         })
 
     table = pd.DataFrame(rows)
@@ -468,7 +468,7 @@ def plot_summary(res, pairs, shift, year, path, nights_tab):
         plot_nights(fig.add_subplot(grid[1 + i, :]), res, nights_tab, parent)
 
     # 6. chi2 against orbit size
-    per = res.groupby("moon").agg(chi2=("chi2_red_fit", "first"), a=("a_arcsec", "first"),
+    per = res.groupby("moon").agg(chi2=("chi2_red_fit", "first"), a=("a_km", "first"),
                                   parent=("parent", "first")).reset_index()
     for _, row in per.iterrows():
         control = row["moon"] in CONTROL_MOONS
@@ -479,7 +479,7 @@ def plot_summary(res, pairs, shift, year, path, nights_tab):
                       fontsize=9)
     ax_a.axhline(1, color="tab:red", ls="--", lw=1, label="χ²_red = 1")
     ax_a.set_xscale("log")
-    ax_a.set_xlabel("orbit size a (arcsec, log scale)")
+    ax_a.set_xlabel("orbit size a (km, log scale)")
     ax_a.set_ylabel("χ²_red")
     ax_a.set_title("6. χ²_red against orbit size")
     ax_a.legend(fontsize=8)
@@ -650,10 +650,10 @@ def main():
 
         lines.append("\nTest 6 - chi2_red against orbit size (inner to outer)")
         per = res_year.groupby("moon").agg(chi2=("chi2_red_fit", "first"),
-                                           a=("a_arcsec", "first")).sort_values("a")
+                                           a=("a_km", "first")).sort_values("a")
         for moon, row in per.iterrows():
             tag = "  (control: no rings or glare)" if moon in CONTROL_MOONS else ""
-            lines.append(f"  {moon:10s} a = {row['a']:7.1f}\"   chi2_red = {row['chi2']:.2f}{tag}")
+            lines.append(f"  {moon:10s} a = {row['a']:11,.0f} km   chi2_red = {row['chi2']:.2f}{tag}")
 
     if all_res:
         pd.concat(all_res, ignore_index=True).to_csv(OUT_DIR / "visit_residuals.csv", index=False)
@@ -673,7 +673,7 @@ def main():
             lines.append(
                 f"  {r['moon']:10s} {r['year']}  P = {r['period']:.4f} d   "
                 f"fit +/- {r['period_err_fit']:.4f}   jackknife +/- {r['period_err_jackknife']:.4f}   "
-                f"a: fit +/- {r['a_err_fit']:.2f}\", jackknife +/- {r['a_err_jackknife']:.2f}\""
+                f"a: fit +/- {r['a_err_fit']:,.0f} km, jackknife +/- {r['a_err_jackknife']:,.0f} km"
             )
             if pd.notna(r.get("e", np.nan)):
                 lines.append(f"  {'':10s}       e = {r['e']:.4f}   fit +/- {r['e_err_fit']:.4f}   "

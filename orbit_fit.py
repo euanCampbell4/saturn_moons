@@ -11,8 +11,8 @@ sky around its planet:
     v =  a * k * cos(theta)       along the minor axis   (k = b/a, signed)
     theta = 2*pi*t/P + phase
 
-    xi  = x0 + u*cos(psi) - v*sin(psi)      (east offset, arcsec)
-    eta = y0 + u*sin(psi) + v*cos(psi)      (north offset, arcsec)
+    xi  = x0 + u*cos(psi) - v*sin(psi)      (east offset, km)
+    eta = y0 + u*sin(psi) + v*cos(psi)      (north offset, km)
 
 and, if the depth offset is available, the line-of-sight component
 
@@ -208,6 +208,11 @@ ECCENTRIC_MIN_VISITS = {"iapetus": 5}
 PLANET_RADIUS_KM = {"saturn": 60268.0, "neptune": 24764.0}
 
 ARCSEC_PER_RAD = 206264.80624709636
+# The fits work directly in kilometres: every measured offset is converted
+# with the planet's distance on its own night (km = arcsec x d / 206265)
+# before fitting. Fitted sizes (a, b) are therefore in km, and a model value
+# is turned into km by multiplying by this factor (1).
+MODEL_KM_PER_UNIT = 1.0
 
 
 def _style_axes(*axes):
@@ -228,7 +233,7 @@ def _style_axes(*axes):
 # ============================================================
 
 def ellipse_model(t, a, k, psi, period, phase, x0=0.0, y0=0.0):
-    """Projected circular orbit. Returns (xi, eta) in arcsec."""
+    """Projected circular orbit. Returns (xi, eta) in km."""
 
     theta = 2 * np.pi * np.asarray(t) / period + phase
     u = a * np.sin(theta)
@@ -241,7 +246,7 @@ def ellipse_model(t, a, k, psi, period, phase, x0=0.0, y0=0.0):
 
 
 def depth_model(t, a, k, period, phase, sign):
-    """Line-of-sight offset of the same orbit, in arcsec-equivalent."""
+    """Line-of-sight offset of the same orbit, in km."""
 
     theta = 2 * np.pi * np.asarray(t) / period + phase
     return sign * a * np.sqrt(max(1.0 - k * k, 0.0)) * np.cos(theta)
@@ -330,8 +335,8 @@ def combine_visits(group):
     Average images taken close together into one point per visit.
 
     Returns a DataFrame with columns t, xi, eta, sxi, seta, z, sz, n_images.
-    z is dz expressed in arcsec-equivalent (dz / km-per-arcsec), NaN if dz or
-    the planet distance is missing.
+    xi, eta and their errors are in km (each night's angle x that night's
+    planet distance); z is dz in km, NaN if dz is missing.
     """
 
     group = group.sort_values("datetime")
@@ -339,18 +344,15 @@ def combine_visits(group):
     visit_id = (gaps > VISIT_GAP_MINUTES).cumsum()
 
     # The planet's distance changes during the run, and an orbit of fixed
-    # size in km looks bigger on the sky when the planet is closer. To fit
-    # one fixed orbit, every visit is converted to "arcsec at the reference
-    # distance" (the average distance of this moon's data):
-    #     angle_ref = angle_seen * (distance_that_night / reference_distance)
-    # so all three coordinates are proportional to km and the fitted size
-    # is a constant orbit radius.
-    all_ds = (
-        group["dsat_km"].to_numpy(dtype=float)
-        if "dsat_km" in group else np.array([np.nan])
-    )
-    all_ds = all_ds[np.isfinite(all_ds)]
-    d_ref = float(all_ds.mean()) if len(all_ds) else np.nan
+    # size in km looks bigger on the sky when the planet is closer. Every
+    # visit is therefore converted straight to kilometres with that night's
+    # distance, km = arcsec x d_night / 206265, so the fit sees the real,
+    # fixed orbit. No reference distance is used.
+    fallback_km = np.nan
+    if "parent" in group and group["parent"].notna().any():
+        au = FALLBACK_PLANET_DISTANCE_AU.get(str(group["parent"].dropna().iloc[0]))
+        if au is not None:
+            fallback_km = au * 1.495978707e8
 
     rows = []
 
@@ -378,19 +380,21 @@ def combine_visits(group):
         dz = v["dz_km"].to_numpy(dtype=float) if "dz_km" in v else np.array([np.nan])
         ds = v["dsat_km"].to_numpy(dtype=float) if "dsat_km" in v else np.array([np.nan])
 
-        if np.isfinite(ds).any() and np.isfinite(d_ref):
-            factor = float(np.nanmean(ds)) / d_ref
-            for key in ("xi", "eta", "sxi", "seta"):
-                record[key] = record[key] * factor
-        record["distance_factor"] = (
-            float(np.nanmean(ds)) / d_ref
-            if np.isfinite(ds).any() and np.isfinite(d_ref) else np.nan
-        )
+        distance = float(np.nanmean(ds)) if np.isfinite(ds).any() else fallback_km
+        if not np.isfinite(distance):
+            raise ValueError(
+                "No planet distance for this moon: add a dPlanet column, or the "
+                "parent planet to FALLBACK_PLANET_DISTANCE_AU."
+            )
+        # km per arcsecond on this night; xi, eta and their errors become km.
+        factor = distance / ARCSEC_PER_RAD
+        for key in ("xi", "eta", "sxi", "seta"):
+            record[key] = record[key] * factor
+        record["distance_factor"] = factor        # km per arcsec that night
+        record["distance_km"] = distance
 
-        if np.isfinite(dz).any() and np.isfinite(d_ref):
-            record["z"] = float(np.nanmean(dz) / (d_ref / ARCSEC_PER_RAD))
-        else:
-            record["z"] = np.nan
+        # dz is already in km.
+        record["z"] = float(np.nanmean(dz)) if np.isfinite(dz).any() else np.nan
 
         rows.append(record)
 
@@ -639,7 +643,7 @@ def fit_orbit(vis, required_pole=None, moon=None):
                 try:
                     result = least_squares(
                         residuals, p0,
-                        bounds=(lower, upper),
+                        bounds=(lower, upper), x_scale="jac",
                         max_nfev=500,
                     )
                 except (ValueError, RuntimeError):
@@ -770,7 +774,7 @@ def ecc_model(t, a, e, psi, k, period, m0, omega, sign):
     """
     Keplerian orbit with the planet at the focus, seen at tilt k.
 
-    Returns (xi, eta, z) in arcsec-equivalent. For e = 0 it reduces to the
+    Returns (xi, eta, z) in km. For e = 0 it reduces to the
     circular model above (with omega - m0 = pi/2 - phase).
     """
 
@@ -858,7 +862,7 @@ def fit_eccentric(vis, circ, moon=None):
 
                 try:
                     result = least_squares(
-                        residuals, p0, bounds=(lower, upper), max_nfev=400,
+                        residuals, p0, bounds=(lower, upper), x_scale="jac", max_nfev=400,
                     )
                 except (ValueError, RuntimeError):
                     continue
@@ -907,7 +911,7 @@ def fit_eccentric(vis, circ, moon=None):
 
 
 def ecc_xyz(ecc, t):
-    """Eccentric-fit position (xi, eta, z), arcsec-equivalent."""
+    """Eccentric-fit position (xi, eta, z), in km."""
 
     return ecc_model(
         t, ecc["a"], ecc["e"], ecc["psi"], ecc["k"], ecc["period"],
@@ -928,10 +932,8 @@ def model_from_fit(fit, t):
 
 def _km_scales(group, parent):
     """
-    km per arcsec for every image (from that night's planet distance) and
-    km per arcsec at the reference distance the fit used (the mean distance).
-    The fit works in "arcsec at the reference distance", so the model is
-    converted with km_ref and each measured point with its own night's value.
+    km per arcsec for every image (from that night's planet distance), and
+    the factor that turns the fitted model into km (1: the fit is in km).
     Returns (km_each, km_ref), or (None, None) if no distance is known.
     """
 
@@ -950,7 +952,7 @@ def _km_scales(group, parent):
         d_ref = au * 1.495978707e8
 
     km_each = np.where(np.isfinite(dsat), dsat, d_ref) / ARCSEC_PER_RAD
-    return km_each, d_ref / ARCSEC_PER_RAD
+    return km_each, MODEL_KM_PER_UNIT
 
 
 def _sky_axes_labels(ax, parent="planet", in_km=True):
@@ -970,8 +972,8 @@ def plot_moon_year(group, fit, moon, year, parent, origin, path):
     t = group["t"].to_numpy()
 
     # Everything is plotted as distance (thousands of km), not angle: each
-    # image is converted with that night's planet distance, and the model
-    # with the reference distance the fit used.
+    # image is converted with that night's planet distance; the model is
+    # already in km.
     km_each, km_ref = _km_scales(group, parent)
     in_km = km_each is not None
     if in_km:
@@ -1208,7 +1210,7 @@ def plot_residuals(group, fit, moon, year, parent, path):
             return
         d_ref = au * 1.495978707e8
 
-    km_ref = d_ref / ARCSEC_PER_RAD
+    km_ref = MODEL_KM_PER_UNIT        # the fit is already in km
     km_each = np.where(np.isfinite(dsat), dsat, d_ref) / ARCSEC_PER_RAD
 
     t = group["t"].to_numpy(dtype=float)
@@ -1365,6 +1367,7 @@ def plot_orbit_3d(group, fit, moon, year, parent, origin, path):
     obs_y = group["sky_y_arcsec"].to_numpy(dtype=float)[good] * km_each
     obs_z = group["dz_km"].to_numpy(dtype=float)[good]
     obs_t = group["t"].to_numpy(dtype=float)[good]
+    km = MODEL_KM_PER_UNIT        # the fitted model is already in km
 
     # Fitted orbit as a 3D circle (km).
     curve = None
@@ -1565,6 +1568,7 @@ def _geometry_km(group, fit, parent):
     obs_y = group["sky_y_arcsec"].to_numpy(dtype=float)[good] * km_each
     obs_z = group["dz_km"].to_numpy(dtype=float)[good]
     obs_t = group["t"].to_numpy(dtype=float)[good]
+    km = MODEL_KM_PER_UNIT        # the fitted model is already in km
 
     curve = None
     ecc_curve = None
@@ -1807,10 +1811,7 @@ def _moon_track(group, fit, parent):
 
     obs_x, obs_y, obs_z, obs_t, curve, _, ecc_curve = geometry
 
-    if "dsat_km" in group and np.isfinite(group["dsat_km"]).any():
-        km = float(np.nanmean(group["dsat_km"])) / ARCSEC_PER_RAD
-    else:
-        km = FALLBACK_PLANET_DISTANCE_AU[parent] * 1.495978707e8 / ARCSEC_PER_RAD
+    km = MODEL_KM_PER_UNIT        # the fitted model is already in km
 
     ecc = fit.get("ecc")
 
@@ -2024,7 +2025,7 @@ def plot_system_view(year_df, fits, parent, year, path):
             label=parent.capitalize())
 
     # Distance (thousands of km), each image converted with that night's
-    # planet distance and each model with its fit's reference distance.
+    # planet distance; the models are already in km.
     # Error bars at true size.
     in_km = True
     for colour, moon in zip(colours, moons):
@@ -2051,7 +2052,7 @@ def plot_system_view(year_df, fits, parent, year, path):
             ax.plot(ex * ref, ey * ref, "--", color=colour, lw=1.3)
 
     _sky_axes_labels(ax, parent, in_km)
-    ax.legend(fontsize=8, ncol=2)
+    ax.legend(fontsize=15, ncol=2)
     fig.tight_layout()
     _style_axes(ax)
     ax.xaxis.label.set_size(22)
@@ -2067,7 +2068,7 @@ def plot_system_view(year_df, fits, parent, year, path):
 PARENT_BODY_LOOKUP = {}
 
 FIT_COLUMNS = [
-    "moon", "year", "parent", "n_images", "n_visits", "n_nights", "status",
+    "moon", "year", "parent", "fit_model", "n_images", "n_visits", "n_nights", "status",
     "direction_check",
     "chauvenet_removed_visits", "chauvenet_removed_images",
     "chauvenet_model", "chi2_red_before_chauvenet", "period_days_before_chauvenet",
@@ -2086,6 +2087,71 @@ FIT_COLUMNS = [
     "vt_b_over_a_mid", "vt_b_over_a_change_per_day", "vt_b_over_a_change_err_per_day",
     "vt_chi2_red", "vt_delta_chi2", "vt_p_value",
 ]
+
+
+def _fit_model_rows(record, moon, fit, arcsec_per_km):
+    """Return separate summary rows for Titan and Iapetus fit models."""
+
+    record["fit_model"] = "circular"
+    if fit is None or moon not in ECCENTRIC_MOONS:
+        return [record]
+
+    def clear_fields(row, prefix):
+        for column in FIT_COLUMNS:
+            if column.startswith(prefix):
+                row[column] = np.nan
+
+    def set_metrics(row, a, a_err, k, k_err, psi, psi_err, period,
+                    period_err, chi2_red):
+        row.update({
+            "a_arcsec": a * arcsec_per_km,
+            "a_err_arcsec": a_err * arcsec_per_km,
+            "a_km": a,
+            "a_err_km": a_err,
+            "b_arcsec": abs(k) * a * arcsec_per_km,
+            "b_over_a": abs(k),
+            "b_over_a_err": k_err,
+            "tilt_deg": np.degrees(np.arcsin(min(abs(k), 1.0))),
+            "psi_deg": np.degrees(psi),
+            "psi_err_deg": np.degrees(psi_err),
+            "period_days": period,
+            "period_err_days": period_err,
+            "phase_rad": np.nan,
+            "next_best_period_days": np.nan,
+            "next_best_delta_chi2": np.nan,
+            "chi2_red": chi2_red,
+        })
+
+    circular_row = record.copy()
+    clear_fields(circular_row, "ecc_")
+    clear_fields(circular_row, "vt_")
+    rows = [circular_row]
+
+    ecc = fit.get("ecc")
+    if ecc is not None:
+        eccentric_row = record.copy()
+        eccentric_row["fit_model"] = "eccentric"
+        clear_fields(eccentric_row, "vt_")
+        set_metrics(
+            eccentric_row, ecc["a"], ecc["a_err"], ecc["k"], np.nan,
+            ecc["psi"], np.nan, ecc["period"], ecc["period_err"],
+            ecc["chi2_red"],
+        )
+        rows.append(eccentric_row)
+
+    vt = fit.get("vt")
+    if vt is not None:
+        variable_tilt_row = record.copy()
+        variable_tilt_row["fit_model"] = "eccentric + variable tilt"
+        clear_fields(variable_tilt_row, "ecc_")
+        set_metrics(
+            variable_tilt_row, vt["a"], vt["a_err"], vt["k0"],
+            vt["k0_err"], vt["psi"], np.nan, vt["period"],
+            vt["period_err"], vt["chi2_red"],
+        )
+        rows.append(variable_tilt_row)
+
+    return rows
 
 
 def _direction_references(prepared, parent_body, year):
@@ -2227,7 +2293,7 @@ def fit_joint_seasons(df, out_dir, parent_body):
             for q0 in starts:
                 try:
                     r = least_squares(residuals_fixed, q0, args=(period,),
-                                      bounds=(lower, upper), max_nfev=200)
+                                      bounds=(lower, upper), x_scale="jac", max_nfev=200)
                 except (ValueError, RuntimeError):
                     continue
                 c = float(np.sum(r.fun ** 2))
@@ -2254,7 +2320,7 @@ def fit_joint_seasons(df, out_dir, parent_body):
             lo_b = [0.0, grid[i] * 0.9, -np.inf] + [-1.0] * n_seasons + [-np.inf] * n_seasons
             hi_b = [np.inf, grid[i] * 1.1, np.inf] + [1.0] * n_seasons + [np.inf] * n_seasons
             try:
-                r = least_squares(residuals_free, p0, bounds=(lo_b, hi_b), max_nfev=2000)
+                r = least_squares(residuals_free, p0, bounds=(lo_b, hi_b), x_scale="jac", max_nfev=2000)
             except (ValueError, RuntimeError):
                 continue
             refined.append(r)
@@ -2280,17 +2346,18 @@ def fit_joint_seasons(df, out_dir, parent_body):
         ks, psis = p[3:3 + n_seasons], p[3 + n_seasons:]
         ds = group["dsat_km"].to_numpy(dtype=float) if "dsat_km" in group else np.array([np.nan])
         ds = ds[np.isfinite(ds)]
-        km_ref = float(ds.mean()) / ARCSEC_PER_RAD if len(ds) else np.nan
+        km_ref = MODEL_KM_PER_UNIT    # fitted in km
+        arcsec_per_km = ARCSEC_PER_RAD / float(ds.mean()) if len(ds) else np.nan
 
         label = "+".join(str(y) for y in season_list)
         alt_text = ", ".join(f"{P:.2f} d (+{d:.1f})" for P, d in sorted(alternatives, key=lambda x: x[1])[:4])
-        print(f"{moon} {label} JOINT: a = {a:.2f}\" ({a * km_ref:,.0f} km), "
+        print(f"{moon} {label} JOINT: a = {a:,.0f} km ({a * arcsec_per_km:.1f}\" at the mean distance), "
               f"P = {period:.3f} +/- {err[1]:.3f} d ({status}), chi2_red = {chi2_red:.2f}, "
               f"{n} visits. Next-best periods (delta chi2): {alt_text or 'none'}")
 
         row = {"moon": moon, "years": label, "n_visits": n, "period_days": period,
                "period_err_days": err[1], "period_status": status,
-               "a_arcsec": a, "a_err_arcsec": err[0],
+               "a_arcsec": a * arcsec_per_km, "a_err_arcsec": err[0] * arcsec_per_km,
                "a_km": a * km_ref, "a_err_km": err[0] * km_ref,
                "chi2_red": chi2_red, "dof": dof,
                "next_periods_delta_chi2": alt_text}
@@ -2419,7 +2486,7 @@ def fit_eccentric_variable_tilt(vis, ecc):
     for rate0 in (0.0, 3e-4, -3e-4):
         p0[4] = rate0
         try:
-            r = least_squares(residuals, p0, bounds=(lower, upper), max_nfev=2000)
+            r = least_squares(residuals, p0, bounds=(lower, upper), x_scale="jac", max_nfev=2000)
         except (ValueError, RuntimeError):
             continue
         if best is None or r.cost < best.cost:
@@ -2852,6 +2919,7 @@ def fit_and_plot_orbits(df, out_dir, initial_periods=None, parent_body=None):
         fits = {}
         groups = {}
         year_records = []
+        year_report_records = []
 
         # First pass: fit every moon on its own.
         prepared = {}
@@ -2978,6 +3046,7 @@ def fit_and_plot_orbits(df, out_dir, initial_periods=None, parent_body=None):
                 record["chauvenet_model"] = info["model"]
                 record["period_days_before_chauvenet"] = info["period_before"]
 
+            arcsec_per_km = np.nan
             if fit is None:
                 record["status"] = "not fitted: too few separate visits"
                 print(
@@ -3010,19 +3079,22 @@ def fit_and_plot_orbits(df, out_dir, initial_periods=None, parent_body=None):
 
                 dsat = group["dsat_km"].to_numpy(dtype=float) if "dsat_km" in group else np.array([np.nan])
                 dsat = dsat[np.isfinite(dsat)]
-                km_per_arcsec = (
-                    float(dsat.mean()) / ARCSEC_PER_RAD if len(dsat) else np.nan
+                # The fit is in km. The angle at the mean distance is given
+                # too, for comparison with the images.
+                km_per_arcsec = MODEL_KM_PER_UNIT
+                arcsec_per_km = (
+                    ARCSEC_PER_RAD / float(dsat.mean()) if len(dsat) else np.nan
                 )
 
                 record.update({
                     "status": status,
                     "used_dz_in_fit": fit["used_dz"],
                     "depth_sign_from_dz": fit.get("depth_sign_from_dz", False),
-                    "a_arcsec": fit["a"],
-                    "a_err_arcsec": fit["a_err"],
+                    "a_arcsec": fit["a"] * arcsec_per_km,
+                    "a_err_arcsec": fit["a_err"] * arcsec_per_km,
                     "a_km": fit["a"] * km_per_arcsec,
                     "a_err_km": fit["a_err"] * km_per_arcsec,
-                    "b_arcsec": abs(fit["k"]) * fit["a"],
+                    "b_arcsec": abs(fit["k"]) * fit["a"] * arcsec_per_km,
                     "b_over_a": abs(fit["k"]),
                     "b_over_a_err": fit["k_err"],
                     "tilt_deg": np.degrees(np.arcsin(min(abs(fit["k"]), 1))),
@@ -3045,7 +3117,7 @@ def fit_and_plot_orbits(df, out_dir, initial_periods=None, parent_body=None):
                         "ecc_e_err": ecc["e_err"],
                         "ecc_period_days": ecc["period"],
                         "ecc_period_err_days": ecc["period_err"],
-                        "ecc_a_arcsec": ecc["a"],
+                        "ecc_a_arcsec": ecc["a"] * arcsec_per_km,
                         "ecc_a_km": ecc["a"] * km_per_arcsec,
                         "ecc_a_err_km": ecc["a_err"] * km_per_arcsec,
                         # full orbit, so other scripts can redraw the curve
@@ -3085,14 +3157,17 @@ def fit_and_plot_orbits(df, out_dir, initial_periods=None, parent_body=None):
                     )
 
                 print(
-                    f"{moon} {year}: a = {fit['a']:.2f}\", "
+                    f"{moon} {year}: a = {fit['a']:,.0f} km, "
                     f"b/a = {abs(fit['k']):.3f}, "
                     f"P = {fit['period']:.4f} d ({fit['period_status']}, "
                     f"{'with dz' if fit['used_dz'] else 'sky only'}), "
                     f"chi2_red = {fit['chi2_red']:.2f}"
                 )
 
-            year_records.append(record)
+            year_records.extend(_fit_model_rows(
+                record, moon, fit, arcsec_per_km
+            ))
+            year_report_records.append(record)
 
             plot_moon_year(
                 group, fit, moon, year, parent, origin,
@@ -3141,7 +3216,7 @@ def fit_and_plot_orbits(df, out_dir, initial_periods=None, parent_body=None):
 
         year_table = pd.DataFrame(year_records).reindex(columns=FIT_COLUMNS)
         year_table.to_csv(out_dir / f"orbit_fits_{year}.csv", index=False)
-        all_records.extend(year_records)
+        all_records.extend(year_report_records)
 
     pd.DataFrame(all_records).reindex(columns=FIT_COLUMNS).to_csv(
         out_dir / "orbit_fits.csv", index=False
