@@ -75,8 +75,8 @@ from scipy.stats import f as f_distribution
 # Shared plot typography and line weights.
 plt.rcParams.update({
     "axes.grid": False,
-    "axes.titlesize": 15,
-    "axes.labelsize": 20,
+    "axes.titlesize": 20,
+    "axes.labelsize": 18,
     "xtick.labelsize": 13,
     "ytick.labelsize": 13,
     "legend.fontsize": 11,
@@ -2017,7 +2017,7 @@ def plot_system_view(year_df, fits, parent, year, path):
     if not moons:
         return
 
-    fig, ax = plt.subplots(figsize=(11, 6))
+    fig, ax = plt.subplots(figsize=(12, 8))
     colours = plt.cm.tab10(np.arange(len(moons)) % 10)
 
     ax.plot(0, 0, "o", color="gold", mec="k", ms=14, zorder=5,
@@ -2054,6 +2054,8 @@ def plot_system_view(year_df, fits, parent, year, path):
     ax.legend(fontsize=8, ncol=2)
     fig.tight_layout()
     _style_axes(ax)
+    ax.xaxis.label.set_size(22)
+    ax.yaxis.label.set_size(22)
     fig.savefig(path, dpi=160)
     plt.close(fig)
 
