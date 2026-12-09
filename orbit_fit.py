@@ -76,7 +76,7 @@ from scipy.stats import f as f_distribution
 plt.rcParams.update({
     "axes.grid": False,
     "axes.titlesize": 20,
-    "axes.labelsize": 18,
+    "axes.labelsize": 20,
     "xtick.labelsize": 13,
     "ytick.labelsize": 13,
     "legend.fontsize": 11,
@@ -2550,19 +2550,19 @@ def plot_variable_tilt_track(group, visits, fit, moon, year, parent, origin, pat
     when = mdates.date2num((origin + pd.to_timedelta(tg, unit="D")).to_pydatetime())
     when_data = mdates.date2num((origin + pd.to_timedelta(t, unit="D")).to_pydatetime())
 
-    fig, ax = plt.subplots(figsize=(14, 6.5))
+    fig, ax = plt.subplots(figsize=(15, 10))
     points = np.column_stack([x, y]).reshape(-1, 1, 2)
     segments = np.concatenate([points[:-1], points[1:]], axis=1)
     norm = plt.Normalize(when.min(), when.max())
-    line = LineCollection(segments, cmap="viridis", norm=norm, lw=1.9, zorder=2)
+    line = LineCollection(segments, cmap="Blues", norm=norm, lw=1.9, zorder=2)
     line.set_array(when[:-1])
     ax.add_collection(line)
 
     ax.errorbar(xi, eta, xerr=sxi, yerr=seta, fmt="none", ecolor="0.3",
                 elinewidth=0.8, capsize=2, zorder=3)
-    ax.scatter(xi, eta, c=when_data, cmap="viridis", norm=norm, s=45,
+    ax.scatter(xi, eta, c=when_data, cmap="Blues", norm=norm, s=45,
                edgecolors="k", linewidths=0.6, zorder=4, label="measured")
-    ax.plot(0, 0, "o", color="gold", mec="k", ms=14, zorder=5)
+    ax.plot(0, 0, "o", color="yellow", mec="k", ms=14, zorder=5)
 
     span = vt["t_last"] - vt["t_first"]
     k_first = abs(vt["k0"] + vt["k_rate"] * (vt["t_first"] - vt["t_mid"]))
@@ -2576,7 +2576,6 @@ def plot_variable_tilt_track(group, visits, fit, moon, year, parent, origin, pat
     bar = fig.colorbar(line, ax=ax, pad=0.01, fraction=0.03)
     bar.ax.yaxis.set_major_locator(mdates.AutoDateLocator())
     bar.ax.yaxis.set_major_formatter(mdates.DateFormatter("%d %b"))
-    bar.set_label("date")
     fig.tight_layout()
     _style_axes(ax)
     fig.savefig(path, dpi=140)
