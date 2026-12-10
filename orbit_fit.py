@@ -2049,14 +2049,17 @@ def plot_system_view(year_df, fits, parent, year, path):
         if fit is not None:
             tt = np.linspace(0, fit["period"], 600)
             ex, ey = model_from_fit(fit, tt)
-            ax.plot(ex * ref, ey * ref, "--", color=colour, lw=1.3)
+            ax.plot(ex * ref, ey * ref, "--", color=colour, lw=2.2)
 
     _sky_axes_labels(ax, parent, in_km)
-    ax.legend(fontsize=15, ncol=2)
-    fig.tight_layout()
+    ax.legend(fontsize=17, ncol=2)
     _style_axes(ax)
-    ax.xaxis.label.set_size(22)
-    ax.yaxis.label.set_size(22)
+    ax.xaxis.label.set_size(24)
+    ax.yaxis.label.set_size(24)
+    ax.tick_params(width=1.6, length=6, labelsize=14)
+    for spine in ax.spines.values():
+        spine.set_linewidth(1.8)
+    fig.tight_layout()
     fig.savefig(path, dpi=160)
     plt.close(fig)
 
@@ -2531,6 +2534,7 @@ def plot_variable_tilt_track(group, visits, fit, moon, year, parent, origin, pat
     the one before because the orbit is seen more nearly edge-on.
     """
     from matplotlib.collections import LineCollection
+    from matplotlib.colors import LinearSegmentedColormap
     import matplotlib.dates as mdates
 
     vt = fit["vt"]
@@ -2550,17 +2554,21 @@ def plot_variable_tilt_track(group, visits, fit, moon, year, parent, origin, pat
     when = mdates.date2num((origin + pd.to_timedelta(tg, unit="D")).to_pydatetime())
     when_data = mdates.date2num((origin + pd.to_timedelta(t, unit="D")).to_pydatetime())
 
-    fig, ax = plt.subplots(figsize=(15, 10))
+    fig, ax = plt.subplots(figsize=(12, 9), facecolor="white")
+    ax.set_facecolor("white")
+    blue_orange = LinearSegmentedColormap.from_list(
+        "blue_orange", ["#2166ac", "#67a9cf", "#fdae61", "#d95f0e"]
+    )
     points = np.column_stack([x, y]).reshape(-1, 1, 2)
     segments = np.concatenate([points[:-1], points[1:]], axis=1)
     norm = plt.Normalize(when.min(), when.max())
-    line = LineCollection(segments, cmap="Blues", norm=norm, lw=1.9, zorder=2)
+    line = LineCollection(segments, cmap=blue_orange, norm=norm, lw=2.2, zorder=2)
     line.set_array(when[:-1])
     ax.add_collection(line)
 
     ax.errorbar(xi, eta, xerr=sxi, yerr=seta, fmt="none", ecolor="0.3",
                 elinewidth=0.8, capsize=2, zorder=3)
-    ax.scatter(xi, eta, c=when_data, cmap="Blues", norm=norm, s=45,
+    ax.scatter(xi, eta, c=when_data, cmap=blue_orange, norm=norm, s=45,
                edgecolors="k", linewidths=0.6, zorder=4, label="measured")
     ax.plot(0, 0, "o", color="yellow", mec="k", ms=14, zorder=5)
 
@@ -2569,16 +2577,31 @@ def plot_variable_tilt_track(group, visits, fit, moon, year, parent, origin, pat
     k_last = abs(vt["k0"] + vt["k_rate"] * (vt["t_last"] - vt["t_mid"]))
     ax.set_xlabel(f"Distance east of {parent.capitalize()} ({unit})")
     ax.set_ylabel(f"Distance north ({unit})")
-    ax.invert_xaxis()
-    ax.set_aspect("equal", adjustable="datalim")
-    ax.autoscale_view()
-
-    bar = fig.colorbar(line, ax=ax, pad=0.01, fraction=0.03)
-    bar.ax.yaxis.set_major_locator(mdates.AutoDateLocator())
-    bar.ax.yaxis.set_major_formatter(mdates.DateFormatter("%d %b"))
-    fig.tight_layout()
+    x_bounds = np.r_[x, xi]
+    y_bounds = np.r_[y, eta]
+    x_pad = max(float(np.ptp(x_bounds)) * 0.04, 1.0)
+    y_pad = max(float(np.ptp(y_bounds)) * 0.08, 1.0)
+    ax.set_xlim(float(x_bounds.max()) + x_pad, float(x_bounds.min()) - x_pad)
+    ax.set_ylim(float(y_bounds.min()) - y_pad, float(y_bounds.max()) + y_pad)
+    ax.set_aspect(4.5, adjustable="box")
     _style_axes(ax)
-    fig.savefig(path, dpi=140)
+    ax.xaxis.label.set_size(24)
+    ax.yaxis.label.set_size(24)
+    ax.tick_params(width=1.6, length=6, labelsize=14)
+    for spine in ax.spines.values():
+        spine.set_linewidth(1.8)
+    fig.subplots_adjust(left=0.12, right=0.94, bottom=0.22, top=0.98)
+    fig.canvas.draw()
+    axes_position = ax.get_position()
+    colorbar_ax = fig.add_axes([
+        axes_position.x0, axes_position.y0 - 0.11,
+        axes_position.width, 0.025,
+    ])
+    bar = fig.colorbar(line, cax=colorbar_ax, orientation="horizontal")
+    bar.ax.xaxis.set_major_locator(mdates.AutoDateLocator())
+    bar.ax.xaxis.set_major_formatter(mdates.DateFormatter("%d %b"))
+    bar.ax.tick_params(labelsize=12)
+    fig.savefig(path, dpi=180, facecolor="white", edgecolor="white")
     plt.close(fig)
 
 
