@@ -302,6 +302,15 @@ def shared_shift_test(res):
 # ----------------------------------------------------------------------
 # PLOTS
 # ----------------------------------------------------------------------
+def thicken_axes(fig):
+    for ax in fig.axes:
+        if not ax.axison:
+            continue
+        ax.tick_params(width=1.3)
+        for spine in ax.spines.values():
+            spine.set_linewidth(1.5)
+
+
 def scale_colours(values):
     groups = sorted(v for v in set(values) if np.isfinite(v))
     palette = ["#2a78d6", "#eb6834", "#1baf7a", "#6250d6", "#c98500",
@@ -388,6 +397,7 @@ def plot_moon(res, jk, fit, moon, year, path):
     fig.suptitle(f"{moon.capitalize()} {year}: χ²_red = {res['chi2_red_fit'].iloc[0]:.2f} "
                  f"({model} model, {len(res)} visits)", fontsize=13)
     fig.tight_layout()
+    thicken_axes(fig)
     fig.savefig(path, dpi=130)
     plt.close(fig)
 
@@ -505,6 +515,7 @@ def plot_summary(res, pairs, shift, year, path, nights_tab):
 
     fig.suptitle(f"{year}: where the extra scatter comes from", fontsize=13)
     fig.tight_layout()
+    thicken_axes(fig)
     fig.savefig(path, dpi=130)
     plt.close(fig)
 

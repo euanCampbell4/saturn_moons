@@ -6,6 +6,7 @@ Reads   results/orbit_fits.csv        (written by orbit_fit.py)
 Writes  results/physics_summary.txt   the numbers, ready to quote
         results/physics_moons.csv     one row per moon fit
         results/kepler_third_law.png  a vs P with Kepler's law, plus residuals
+    results/moon_viewing_angles.png  B = arcsin(b/a) for Saturn's moons
 
 Run:    python saturn_physics.py
 Needs:  numpy, pandas, matplotlib
@@ -99,6 +100,7 @@ MOON_DENSITY = {
 }
 
 # edges of Saturn's main rings (km from the centre), PDS Rings Node
+C_RING_INNER_KM = 74658.0
 A_RING_OUTER_KM = 136770.0
 F_RING_KM = 140224.0
 
@@ -300,6 +302,139 @@ def planet_section(df, planet, lines, make_plot=None):
     return used, gm, err_scaled, gm_lit, alpha
 
 
+def plot_roche_limit_rings(used, gm, fit_rows):
+    from matplotlib.ticker import FuncFormatter
+
+    saturn = LIT["saturn"]
+    mass = gm * 1e9 / G
+    density = mass / (4.0 / 3.0 * np.pi * (saturn["r_mean_km"] * 1e3) ** 3)
+    roche_rs = 2.44 * (density / MOON_DENSITY["water ice (ring particles)"]) ** (1 / 3)
+    ring_inner_rs = C_RING_INNER_KM / saturn["r_eq_km"]
+    ring_outer_rs = A_RING_OUTER_KM / saturn["r_eq_km"]
+    f_ring_rs = F_RING_KM / saturn["r_eq_km"]
+    moons = used.sort_values("year").drop_duplicates("moon", keep="last")
+    iapetus_circular = fit_rows.loc[
+        (fit_rows["moon"] == "iapetus") & (fit_rows["fit_model"] == "circular"),
+        ["year", "a_km"],
+    ].sort_values("year")
+    if not iapetus_circular.empty:
+        moons.loc[moons["moon"] == "iapetus", "a_km"] = iapetus_circular.iloc[-1]["a_km"]
+
+    fig, ax = plt.subplots(figsize=(3.4, 1.45), facecolor="white")
+    ax.set_facecolor("white")
+    ax.set_xscale("log")
+    ax.set_xlim(0.85, 80)
+    ax.set_ylim(-0.2, 0.2)
+    ax.axhline(0, xmin=0.02, xmax=0.99, color="#343a40", lw=1.3, zorder=1)
+
+    surface_color = "#343a40"
+    roche_color = "#cf5c36"
+    ring_color = "#d99a24"
+    moon_color = "#176b68"
+    ax.axvspan(ring_inner_rs, ring_outer_rs, ymin=0.39, ymax=0.61,
+               color=ring_color, alpha=0.28, zorder=0)
+    ax.vlines(1.0, -0.075, 0.075, color=surface_color, lw=1.0, zorder=3)
+    ax.vlines(roche_rs, -0.075, 0.075, color=roche_color, lw=1.0,
+              linestyle="--", zorder=2)
+    ax.vlines(f_ring_rs, -0.08, 0.08, color=ring_color, lw=1.1, zorder=3)
+    ax.annotate("Surface\n1.00", xy=(1.0, 0), xytext=(2, 13),
+                textcoords="offset points", ha="center", va="bottom",
+                fontsize=8, color=surface_color)
+    ax.annotate(f"Roche limit\n{roche_rs:.2f}", xy=(roche_rs, 0),
+                xytext=(-6, -18), textcoords="offset points", ha="right",
+                va="top", fontsize=8, color=roche_color)
+    ax.annotate(f"F ring\n{f_ring_rs:.2f}", xy=(f_ring_rs, 0),
+                xytext=(8, 12), textcoords="offset points", ha="left",
+                va="bottom", fontsize=8, color="#89551a")
+    ax.text(np.sqrt(ring_inner_rs * ring_outer_rs), 0.035, "C–A",
+            ha="center", va="bottom", fontsize=8, color="#89551a", zorder=3)
+
+    offsets = {
+        "enceladus": (5, 12, "left"), "tethys": (5, -12, "left"),
+        "dione": (0, 24, "center"), "rhea": (0, -24, "center"),
+        "titan": (0, 12, "center"), "iapetus": (-8, -12, "right"),
+    }
+    for row in moons.itertuples():
+        radius_rs = row.a_km / saturn["r_eq_km"]
+        ax.plot(radius_rs, 0, "o", color=moon_color, ms=3, zorder=4)
+        dx, dy, align = offsets.get(row.moon, (0, 11, "center"))
+        ax.annotate(
+            f"{row.moon.capitalize()} {radius_rs:.2f}",
+            xy=(radius_rs, 0), xytext=(dx, dy), textcoords="offset points",
+            ha=align, va="bottom" if dy > 0 else "top", fontsize=8,
+        )
+
+    ax.set_xticks([1, 2, 3, 5, 10, 20, 50, 80])
+    ax.xaxis.set_major_formatter(FuncFormatter(lambda value, _: f"{value:g}"))
+    ax.set_xlabel("Distance from Saturn's centre ($R_{\\mathrm{Saturn}}$)", fontsize=8)
+    ax.set_yticks([])
+    ax.grid(False, which="both")
+    ax.spines["left"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.spines["top"].set_visible(False)
+    ax.spines["bottom"].set_linewidth(1.2)
+    ax.tick_params(axis="x", labelsize=8, width=1.0, length=3)
+    fig.subplots_adjust(left=0.10, right=0.99, bottom=0.30, top=0.95)
+    fig.savefig(OUT_DIR / "roche_limit_rings.png", dpi=300, facecolor="white")
+    plt.close(fig)
+
+
+def plot_viewing_angles(used, fit_rows):
+    order = ["enceladus", "tethys", "dione", "rhea", "titan", "iapetus"]
+    circular = fit_rows[
+        (fit_rows["parent"] == "saturn") & (fit_rows["fit_model"] == "circular")
+    ][["moon", "year", "b_over_a", "b_over_a_err"]]
+    angles = used[["moon", "year"]].merge(circular, on=["moon", "year"])
+    angles = angles.sort_values("year").drop_duplicates("moon", keep="last")
+    angles = angles.set_index("moon").reindex(order).dropna(subset=["b_over_a"])
+    ratio = angles["b_over_a"].to_numpy(dtype=float)
+    ratio_err = angles["b_over_a_err"].to_numpy(dtype=float)
+    angles["viewing_angle_deg"] = np.degrees(np.arcsin(np.clip(ratio, -1, 1)))
+    angles["viewing_angle_err_deg"] = np.degrees(
+        ratio_err / np.sqrt(1.0 - ratio ** 2)
+    )
+
+    inner_names = ["enceladus", "tethys", "dione", "rhea"]
+    inner = angles.loc[angles.index.isin(inner_names)]
+    weights = 1.0 / inner["viewing_angle_err_deg"].to_numpy(dtype=float) ** 2
+    inner_mean = float(np.average(inner["viewing_angle_deg"], weights=weights))
+    inner_mean_err = float(1.0 / np.sqrt(weights.sum()))
+
+    fig, ax = plt.subplots(figsize=(8.5, 5.5), facecolor="white")
+    ax.set_facecolor("white")
+    ax.axhspan(inner_mean - inner_mean_err, inner_mean + inner_mean_err,
+               color="#d99a24", alpha=0.2,
+               label=f"Inner-four weighted mean = {inner_mean:.1f}° ± {inner_mean_err:.1f}°")
+    ax.axhline(inner_mean, color="#a86616", lw=1.5, ls="--")
+
+    x = np.arange(len(angles))
+    inner_mask = angles.index.isin(inner_names)
+    for mask, label, color in (
+        (inner_mask, "Inner four", "#176b68"),
+        (~inner_mask, "Titan and Iapetus", "#d95f0e"),
+    ):
+        subset = angles.loc[mask]
+        positions = x[mask]
+        ax.errorbar(
+            positions, subset["viewing_angle_deg"],
+            yerr=subset["viewing_angle_err_deg"], fmt="o", ms=7,
+            color=color, ecolor=color, elinewidth=1.5, capsize=4,
+            label=label, zorder=3,
+        )
+
+    ax.set_xticks(x, [moon.capitalize() for moon in angles.index])
+    ax.set_ylabel(r"Viewing angle, $B = \arcsin(b/a)$ (degrees)", fontsize=13)
+    ax.set_ylim(bottom=0)
+    ax.legend(frameon=False, loc="upper left", fontsize=9)
+    ax.grid(False)
+    ax.tick_params(axis="both", labelsize=10, width=1.2, length=5)
+    for spine in ax.spines.values():
+        spine.set_linewidth(1.4)
+    fig.tight_layout()
+    fig.savefig(OUT_DIR / "moon_viewing_angles.png", dpi=180, facecolor="white")
+    plt.close(fig)
+
+
 def main():
     if not FITS_FILE.exists():
         raise SystemExit(f"{FITS_FILE} not found. Run the orbit fit first.")
@@ -336,12 +471,20 @@ def main():
     # Plot: Kepler's third law
     if "saturn" in results:
         used, gm, gm_err, gm_lit, alpha = results["saturn"]
+        plot_roche_limit_rings(used, gm, raw)
+        plot_viewing_angles(used, raw)
         fig, (ax, ax2) = plt.subplots(2, 1, figsize=(7, 8), sharex=True,
                                       gridspec_kw={"height_ratios": [3, 1.3]})
-        pgrid = np.logspace(np.log10(0.8), np.log10(20), 100)
-        ax.loglog(pgrid, (gm * (pgrid * DAY) ** 2 / (4 * np.pi ** 2)) ** (1 / 3), "r-",
+        p_err_low = float((used["p_days"] - used["p_err_days"]).min())
+        p_err_high = float((used["p_days"] + used["p_err_days"]).max())
+        log_p_low, log_p_high = np.log10(p_err_low), np.log10(p_err_high)
+        p_pad = 0.025 * (log_p_high - log_p_low)
+        pgrid = np.logspace(log_p_low - p_pad, log_p_high + p_pad, 300)
+        measured_curve = (gm * (pgrid * DAY) ** 2 / (4 * np.pi ** 2)) ** (1 / 3)
+        published_curve = (gm_lit * (pgrid * DAY) ** 2 / (4 * np.pi ** 2)) ** (1 / 3)
+        ax.loglog(pgrid, measured_curve, "r-",
                   label=f"Measured GM = {gm:,.0f} km$^3$/s$^2$")
-        ax.loglog(pgrid, (gm_lit * (pgrid * DAY) ** 2 / (4 * np.pi ** 2)) ** (1 / 3), "k--",
+        ax.loglog(pgrid, published_curve, "k--",
                   lw=0.9, label=f"Published GM = {gm_lit:,.0f}")
         colours = plt.get_cmap("tab10")
         for i, (moon, g) in enumerate(used.groupby("moon")):
@@ -349,14 +492,25 @@ def main():
                         fmt="o", color=colours(i), label=moon.capitalize(), capsize=3)
             ax2.errorbar(g["p_days"], g["gm_dev_pct"], yerr=100 * g["gm_err"] / gm_lit,
                          fmt="o", color=colours(i), capsize=3)
-        ax.set_ylabel("Orbit radius a (km)")
-        ax.set_title("Kepler's third law: Saturn's moons")
+        ax.set_ylabel("Orbit radius a (km)", fontsize=15)
         ax.legend(fontsize=8)
-        ax.grid(alpha=0.3, which="both")
+        ax.grid(False, which="both")
         ax2.axhline(0, color="k", lw=0.8)
-        ax2.set_xlabel("Period (days)")
-        ax2.set_ylabel("GM vs published (%)")
-        ax2.grid(alpha=0.3)
+        ax2.set_xlabel("Period (days)", fontsize=15)
+        ax2.set_ylabel("GM vs published (%)", fontsize=14)
+        ax2.grid(False, which="both")
+        for axis in (ax, ax2):
+            axis.tick_params(width=1.4, length=5, labelsize=11)
+            for spine in axis.spines.values():
+                spine.set_linewidth(1.6)
+        a_err_low = float((used["a_km"] - used["a_err_km"]).min())
+        a_err_high = float((used["a_km"] + used["a_err_km"]).max())
+        a_low = min(a_err_low, float(measured_curve.min()), float(published_curve.min()))
+        a_high = max(a_err_high, float(measured_curve.max()), float(published_curve.max()))
+        log_a_low, log_a_high = np.log10(a_low), np.log10(a_high)
+        a_pad = 0.025 * (log_a_high - log_a_low)
+        ax.set_xlim(pgrid[0], pgrid[-1])
+        ax.set_ylim(10 ** (log_a_low - a_pad), 10 ** (log_a_high + a_pad))
         fig.tight_layout()
         fig.savefig(OUT_DIR / "kepler_third_law.png", dpi=150)
         plt.close(fig)

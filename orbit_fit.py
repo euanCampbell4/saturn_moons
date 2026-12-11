@@ -2054,9 +2054,9 @@ def plot_system_view(year_df, fits, parent, year, path):
     _sky_axes_labels(ax, parent, in_km)
     ax.legend(fontsize=17, ncol=2)
     _style_axes(ax)
-    ax.xaxis.label.set_size(24)
-    ax.yaxis.label.set_size(24)
-    ax.tick_params(width=1.6, length=6, labelsize=14)
+    ax.xaxis.label.set_size(27)
+    ax.yaxis.label.set_size(27)
+    ax.tick_params(width=1.6, length=7, labelsize=16)
     for spine in ax.spines.values():
         spine.set_linewidth(1.8)
     fig.tight_layout()
@@ -2562,12 +2562,12 @@ def plot_variable_tilt_track(group, visits, fit, moon, year, parent, origin, pat
     points = np.column_stack([x, y]).reshape(-1, 1, 2)
     segments = np.concatenate([points[:-1], points[1:]], axis=1)
     norm = plt.Normalize(when.min(), when.max())
-    line = LineCollection(segments, cmap=blue_orange, norm=norm, lw=2.2, zorder=2)
+    line = LineCollection(segments, cmap=blue_orange, norm=norm, lw=3.0, zorder=2)
     line.set_array(when[:-1])
     ax.add_collection(line)
 
     ax.errorbar(xi, eta, xerr=sxi, yerr=seta, fmt="none", ecolor="0.3",
-                elinewidth=0.8, capsize=2, zorder=3)
+                elinewidth=1.1, capsize=3, zorder=3)
     ax.scatter(xi, eta, c=when_data, cmap=blue_orange, norm=norm, s=45,
                edgecolors="k", linewidths=0.6, zorder=4, label="measured")
     ax.plot(0, 0, "o", color="yellow", mec="k", ms=14, zorder=5)
@@ -2594,13 +2594,13 @@ def plot_variable_tilt_track(group, visits, fit, moon, year, parent, origin, pat
     fig.canvas.draw()
     axes_position = ax.get_position()
     colorbar_ax = fig.add_axes([
-        axes_position.x0, axes_position.y0 - 0.11,
+        axes_position.x0, axes_position.y0 - 0.13,
         axes_position.width, 0.025,
     ])
     bar = fig.colorbar(line, cax=colorbar_ax, orientation="horizontal")
     bar.ax.xaxis.set_major_locator(mdates.AutoDateLocator())
     bar.ax.xaxis.set_major_formatter(mdates.DateFormatter("%d %b"))
-    bar.ax.tick_params(labelsize=12)
+    bar.ax.tick_params(labelsize=14)
     fig.savefig(path, dpi=180, facecolor="white", edgecolor="white")
     plt.close(fig)
 
